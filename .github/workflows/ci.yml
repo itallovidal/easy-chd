@@ -1,0 +1,57 @@
+# CI: checks every push and pull request.
+#
+# It does NOT build the app. It only makes sure the Dart code is clean
+# (`flutter analyze`) and that the unit tests pass (`flutter test`).
+# Tests don't need the windows/ or linux/ platform folders, so this works even
+# before they are committed.
+
+name: CI
+
+on:
+  # Every push to any branch. Pushing a tag (v0.1.0, ...) does NOT run this
+  # workflow, because only `branches` is listed; tags run release.yml instead.
+  push:
+    branches: ['**']
+  # Every pull request (opened, updated, reopened).
+  pull_request:
+
+# This workflow only reads the code; it never writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  analyze-and-test:
+    name: Analyze and test
+    # Pinned to Ubuntu 22.04 to match the Linux release build (see the long
+    # comment in release.yml). GitHub retires the ubuntu-22.04 runner on
+    # 2027-04-17 (with short "brownouts" in March/April 2027). Tests don't care
+    # about the glibc version, so when that happens this job can simply move to
+    # `ubuntu-latest`.
+    runs-on: ubuntu-22.04
+
+    steps:
+      # 1. Download the repository's code into the runner.
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # 2. Install the latest stable Flutter (which includes Dart).
+      #    `cache: true` keeps the Flutter SDK and the pub packages between
+      #    runs, so the next runs start much faster.
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 3. Download the packages listed in pubspec.yaml.
+      - name: Get dependencies
+        run: flutter pub get
+
+      # 4. Static analysis with the rules from analysis_options.yaml.
+      #    Fails on errors, warnings AND infos, so keep the code lint-free.
+      - name: Analyze
+        run: flutter analyze
+
+      # 5. Run every test in the test/ folder.
+      - name: Run tests
+        run: flutter test
