@@ -36,6 +36,7 @@ app.*.symbols
 app.*.map.json
 
 # Local test data (never commit game images)
+/test-games/
 *.iso
 *.bin
 *.cue
