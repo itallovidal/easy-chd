@@ -9,9 +9,11 @@
 // How a run works: the games wait in a queue, in list order, and up to
 // [ConversionController.concurrency] of them are converted at the same time.
 // Each time a game ends, the next one starts, unless the user asked to pause
-// or to cancel. When no game is running anymore, the run either pauses (it
-// can be resumed later) or ends: the history is saved and the folder is
-// scanned again.
+// or to cancel. Two games that would write the same .chd (`X.iso` and
+// `X.cue` in one folder both become `X.chd`) never run at the same time: the
+// second one waits until the first has ended. When no game is running
+// anymore, the run either pauses (it can be resumed later) or ends: the
+// history is saved and the folder is scanned again.
 
 import 'dart:async';
 import 'dart:collection';
@@ -101,7 +103,9 @@ class LiveProgress {
   final int total;
 
   /// Overall progress from 0 to 1, weighted by game size (a 4 GB game counts
-  /// more than a 700 MB one), including the part done of [jobs].
+  /// more than a 700 MB one), including the part done of [jobs]. A game that
+  /// failed or was skipped during the run only counts for the work chdman
+  /// really did on it.
   final double fraction;
 
   /// Time spent converting. Time spent paused is NOT counted.
@@ -183,14 +187,17 @@ class ConversionController extends ChangeNotifier {
   /// True after [cancel] while chdman is being stopped.
   bool get isCancelling => _isCancelling;
 
-  /// Whether the Pause button should be enabled.
+  /// Whether the Pause button should be enabled. Only while some games are
+  /// still waiting to start: pausing during the last game(s) would hold
+  /// nothing back.
   bool get canPause {
     final run = _run;
     return run != null &&
         !run.isEnding &&
         _phase == AppPhase.converting &&
         !_isPausing &&
-        !_isCancelling;
+        !_isCancelling &&
+        run.queue.isNotEmpty;
   }
 
   /// Whether the Resume button should be enabled (paused, or pausing: then
@@ -211,17 +218,18 @@ class ConversionController extends ChangeNotifier {
   }
 
   /// Finish the games being converted, then stop before the next one.
-  /// If no game is left to start, the run simply ends when they are done.
+  /// Does nothing when no game is waiting to start (see [canPause]).
   void pause() {
     if (!canPause) return;
     _isPausing = true;
     _notify();
   }
 
-  /// Continue a paused run (or withdraw a pause request).
+  /// Continue a paused run (or withdraw a pause request). Does nothing once
+  /// [shutdown] was called: the app is closing.
   void resume() {
     final run = _run;
-    if (run == null || !canResume) return;
+    if (_isShuttingDown || run == null || !canResume) return;
 
     if (_phase == AppPhase.paused) {
       _phase = AppPhase.converting;
@@ -245,14 +253,21 @@ class ConversionController extends ChangeNotifier {
     final run = _run;
     if (run == null) return;
 
-    if (!_isCancelling && !run.isEnding) {
-      _stopRun(run);
-      _notify();
-      // While paused no game is running, so this ends the run right away.
-      // Otherwise the run ends once the killed games have returned.
-      _pump();
-    }
+    _requestCancel(run);
     await run.ended.future;
+  }
+
+  /// Asks [run] to stop (see [cancel]) and returns right away, without
+  /// waiting for it to end. Does nothing when [run] is already being
+  /// cancelled or is ending.
+  void _requestCancel(_Run run) {
+    if (_isCancelling || run.isEnding) return;
+
+    _stopRun(run);
+    _notify();
+    // While paused no game is running, so this ends the run right away.
+    // Otherwise the run ends once the killed games have returned.
+    _pump();
   }
 
   // ---- History ------------------------------------------------------------------
@@ -316,7 +331,8 @@ class ConversionController extends ChangeNotifier {
   /// is paused). Null when no run is in progress.
   _Run? _run;
 
-  /// True once [shutdown] was called: the app is closing.
+  /// True once [shutdown] was called: the app is closing. No run may start or
+  /// resume after that.
   bool _isShuttingDown = false;
 
   /// True once [dispose] was called. Work that ends later (the end of a run,
@@ -514,11 +530,17 @@ class ConversionController extends ChangeNotifier {
   /// Converts every game of [games], [concurrency] at a time.
   ///
   /// Returns when the run has ended ([AppPhase.finished]), including when it
-  /// was paused and later resumed or cancelled.
+  /// was paused and later resumed or cancelled. Does nothing once [shutdown]
+  /// was called: the app is closing.
   Future<void> startConversion() async {
     final converter = _converter;
     final folder = _folder;
-    if (!canStartConversion || converter == null || folder == null) return;
+    if (_isShuttingDown ||
+        !canStartConversion ||
+        converter == null ||
+        folder == null) {
+      return;
+    }
 
     final run = _Run(
       folder: folder,
@@ -551,13 +573,23 @@ class ConversionController extends ChangeNotifier {
   }
 
   /// Called when the user closes the window. Cancels the run, if any (see
-  /// [cancel]; the folder is not scanned again, nobody would see it), and
-  /// waits until it has really ended, so the converter can delete its
-  /// half-written .chd before the app quits. Never throws.
+  /// [cancel]), and waits until its games have stopped and the history was
+  /// saved, so the converter can delete its half-written .chd before the app
+  /// quits.
+  ///
+  /// Does not wait for the folder to be scanned again at the end of the run:
+  /// nobody would see the list. That scan is skipped when the app was already
+  /// closing before it began; if it is already running, it is simply not
+  /// waited for.
+  ///
+  /// After this, [startConversion] and [resume] do nothing. Never throws.
   Future<void> shutdown() async {
     _isShuttingDown = true;
+    final run = _run;
+    if (run == null) return;
     try {
-      await cancel();
+      _requestCancel(run);
+      await run.historySaved.future;
     } catch (error) {
       debugPrint('Easy CHD: error while stopping the conversion: $error');
     }
@@ -596,8 +628,9 @@ class ConversionController extends ChangeNotifier {
 
   /// The heart of a run. Starts games from the queue while a slot is free
   /// (fewer than [concurrency] games running) and the user did not ask to
-  /// pause or cancel. When no game is running anymore, the run pauses or
-  /// ends (see [_whenIdle]).
+  /// pause or cancel. A game that would write the same .chd as a game being
+  /// converted is passed over for now (see [_takeNextGame]). When no game is
+  /// running anymore, the run pauses or ends (see [_whenIdle]).
   ///
   /// Called whenever a slot may have been freed or the plan changed: when
   /// the run starts, when a game ends, on resume and on cancel.
@@ -605,15 +638,45 @@ class ConversionController extends ChangeNotifier {
     final run = _run;
     if (run == null || run.isEnding) return;
 
+    var startedAny = false;
     while (_phase == AppPhase.converting &&
         !_isPausing &&
         !_isCancelling &&
-        run.active.length < _concurrency &&
-        run.queue.isNotEmpty) {
-      _startJob(run, run.queue.removeFirst());
+        run.active.length < _concurrency) {
+      final game = _takeNextGame(run);
+      // Nothing can start: the queue is empty, or every game in it waits for
+      // a game being converted. The slot stays free until that game ends
+      // (then _pump runs again).
+      if (game == null) break;
+      _startJob(run, game);
+      startedAny = true;
     }
+    // The queue got shorter, so [canPause] may have changed: tell the UI.
+    if (startedAny) _notify();
 
     if (run.active.isEmpty) _whenIdle(run);
+  }
+
+  /// Removes and returns the first game in the queue of [run] that may start
+  /// now, or returns null when there is none. The other games keep their
+  /// order.
+  ///
+  /// A game may not start while another game that writes the same .chd is
+  /// being converted: `X.iso` and `X.cue` in one folder both become `X.chd`,
+  /// so they would also write the same temporary file. Once the first one
+  /// has ended, the converter skips the second (the .chd exists now), or
+  /// converts it if the first one failed.
+  ///
+  /// When no game is being converted, no game has to wait: so a run with
+  /// games in the queue never gets stuck with nothing running.
+  Game? _takeNextGame(_Run run) {
+    final index = run.queue.indexWhere(
+      (game) => !run.active.any(
+        (job) => p.equals(job.game.chdPath, game.chdPath),
+      ),
+    );
+    if (index == -1) return null;
+    return run.queue.removeAt(index);
   }
 
   /// Called when no game of [run] is being converted.
@@ -646,10 +709,33 @@ class ConversionController extends ChangeNotifier {
     final result = await _convertOne(run, job);
     _results.add(result);
     run.active.remove(job);
-    if (job.game.canConvert) run.finishedBytes += job.game.sizeBytes;
+    _countEndedJob(run, job, result);
     _notify();
     _updateLive(run);
     _pump();
+  }
+
+  /// Updates the byte counts of [run] (used by [_updateLive]) now that [job]
+  /// has ended with [result].
+  ///
+  /// A converted game counts fully as done. A game that failed or was skipped
+  /// only counts for the part chdman really did, and the rest of its size is
+  /// taken off the run's total: that work will never be done. Counting its
+  /// whole size as done instead would make a game that fails in one second
+  /// look like gigabytes converted, and the time left far too short.
+  static void _countEndedJob(_Run run, _Job job, ConversionResult result) {
+    // Games chdman does not run for were never part of totalBytes.
+    if (!job.game.canConvert) return;
+
+    final size = job.game.sizeBytes;
+    if (result.status == ResultStatus.ok) {
+      run.finishedBytes += size;
+    } else {
+      // Rounded to whole bytes; done + not done is still exactly [size].
+      final doneBytes = (size * _shareDone(job.progress)).round();
+      run.finishedBytes += doneBytes;
+      run.totalBytes -= size - doneBytes;
+    }
   }
 
   Future<ConversionResult> _convertOne(_Run run, _Job job) async {
@@ -717,6 +803,9 @@ class ConversionController extends ChangeNotifier {
           results: List.of(_results),
         ),
       );
+      // The games have stopped and the history is saved: closing the app
+      // no longer has to wait for this run (see shutdown).
+      run.historySaved.complete();
 
       // Scan again so the games converted just now show "Already converted"
       // and pressing "Convert" a second time only retries the failed ones.
@@ -730,7 +819,9 @@ class ConversionController extends ChangeNotifier {
       }
     } finally {
       // In a finally block, so whoever waits for the run (startConversion,
-      // cancel, shutdown) is never left waiting forever.
+      // cancel, shutdown) is never left waiting forever, even if something
+      // above threw before historySaved was completed.
+      if (!run.historySaved.isCompleted) run.historySaved.complete();
       _run = null;
       _isCancelling = false;
       _phase = AppPhase.finished;
@@ -756,9 +847,10 @@ class ConversionController extends ChangeNotifier {
     }
 
     final double fraction;
-    if (run.totalBytes == 0) {
-      // chdman runs for no game at all (all skipped, or failing right away):
-      // count games instead of bytes.
+    if (run.totalBytes <= 0) {
+      // No bytes to convert: chdman runs for no game at all (all skipped,
+      // or failing right away), or every game it ran for failed without
+      // converting anything. Count games instead of bytes.
       fraction = _runTotal == 0 ? 0.0 : _results.length / _runTotal;
     } else {
       fraction = min(1.0, max(0.0, doneBytes / run.totalBytes));
@@ -861,7 +953,7 @@ class _Run {
     required this.converter,
     required this.options,
     required List<Game> games,
-  })  : queue = Queue<Game>.of(games),
+  })  : queue = List<Game>.of(games),
         totalBytes = games
             .where((game) => game.canConvert)
             .fold<int>(0, (sum, game) => sum + game.sizeBytes);
@@ -870,8 +962,11 @@ class _Run {
   final Converter converter;
   final ConversionOptions options;
 
-  /// Games not started yet, in list order.
-  final Queue<Game> queue;
+  /// Games not started yet, in list order. Usually the first one starts
+  /// next, but a game may be passed over for a while (see
+  /// [ConversionController._takeNextGame]), so this is a List: a game can be
+  /// taken from the middle.
+  final List<Game> queue;
 
   /// Games being converted right now, in the order they started.
   final List<_Job> active = [];
@@ -885,18 +980,28 @@ class _Run {
 
   final DateTime startedAt = DateTime.now();
 
-  /// Sum of the sizes of the games chdman really runs for
-  /// ([Game.canConvert]). Skipped games do not count: they take no time.
-  final int totalBytes;
+  /// Bytes of work in this run. Starts as the sum of the sizes of the games
+  /// chdman really runs for ([Game.canConvert]); skipped games do not count,
+  /// they take no time. When a game fails or is skipped during the run, the
+  /// part of it that was not done is taken off (see
+  /// [ConversionController._countEndedJob]).
+  int totalBytes;
 
-  /// Sizes of the finished games that are counted in [totalBytes].
+  /// Bytes of [totalBytes] done by the games that have ended: the whole size
+  /// of a converted game, only the part done of a game that failed.
   int finishedBytes = 0;
 
   /// True once the run is ending (saving the history, scanning the folder
   /// again). It can then no longer be paused, resumed or cancelled.
   bool isEnding = false;
 
-  /// Completes when the run has fully ended.
+  /// Completes once no game is being converted anymore and the history was
+  /// saved, just before the folder is scanned again.
+  /// [ConversionController.shutdown] waits for this one, so the app can
+  /// close without waiting for the scan.
+  final Completer<void> historySaved = Completer<void>();
+
+  /// Completes when the run has fully ended (after the scan, too).
   final Completer<void> ended = Completer<void>();
 }
 

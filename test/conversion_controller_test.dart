@@ -1,5 +1,6 @@
-// Tests for ConversionController's runs: one or two games at a time, pause,
-// resume, cancel, live progress and history.
+// Tests for ConversionController's runs: one or two games at a time, games
+// that make the same .chd, pause, resume, cancel, shutdown, live progress
+// and history.
 //
 // No real chdman, PATH lookup or app folder is used: the controller gets a
 // fake converter whose games only end when the test says so, and a storage
@@ -75,9 +76,18 @@ class FakeConverter implements Converter {
   List<String> get startedNames =>
       [for (final job in jobs) job.game.displayName];
 
+  /// File names of the games started so far, e.g. `['X.cue', 'Y.iso']`.
+  /// Unlike [startedNames], tells `X.iso` and `X.cue` apart.
+  List<String> get startedFiles =>
+      [for (final job in jobs) p.basename(job.game.path)];
+
   /// The job of the game called [name] ('A' for A.iso).
   FakeJob jobFor(String name) =>
       jobs.singleWhere((job) => job.game.displayName == name);
+
+  /// The job of the game whose file is called [fileName] ('X.cue').
+  FakeJob jobForFile(String fileName) =>
+      jobs.singleWhere((job) => p.basename(job.game.path) == fileName);
 
   @override
   Future<ConversionResult> convert(
@@ -132,6 +142,21 @@ class TimerRecorder {
   int get activeCount => _timers.where((timer) => timer.isActive).length;
 }
 
+/// A real [AppStorage] that also tells the test when a run was saved in the
+/// history.
+class SignallingStorage extends AppStorage {
+  SignallingStorage(super.directory);
+
+  /// Completes once [appendSession] has written the history file.
+  final Completer<void> sessionSaved = Completer<void>();
+
+  @override
+  Future<void> appendSession(HistorySession session) async {
+    await super.appendSession(session);
+    if (!sessionSaved.isCompleted) sessionSaved.complete();
+  }
+}
+
 /// Writes a file of [size] bytes called [name] in [folder].
 Future<File> writeFile(Directory folder, String name, int size) =>
     File(p.join(folder.path, name)).writeAsBytes(List<int>.filled(size, 0));
@@ -148,6 +173,10 @@ Future<void> settle() async {
 /// The names of the games in [jobs], e.g. `['A', 'B']`.
 List<String> namesOf(List<ActiveJob> jobs) =>
     [for (final job in jobs) job.game.displayName];
+
+/// The file names of the games in [jobs], e.g. `['X.cue', 'Y.iso']`.
+List<String> fileNamesOf(List<ActiveJob> jobs) =>
+    [for (final job in jobs) p.basename(job.game.path)];
 
 /// A history entry without games.
 HistorySession emptySession(String folder, DateTime startedAt) =>
@@ -183,6 +212,27 @@ void main() {
     await c.init();
     await c.setChdmanPath(chdmanPath);
     await c.openFolder(gamesDir.path);
+  }
+
+  /// Opens, in [controller], another folder with X.cue (+ X.bin), X.iso and
+  /// Y.iso, listed in that order. X.cue and X.iso both become X.chd, so they
+  /// would also write the same temporary file.
+  Future<void> openSameNameFolder() async {
+    final folder =
+        await Directory(p.join(tempDir.path, 'same-name')).create();
+    await writeFile(folder, 'X.bin', 2000);
+    await File(p.join(folder.path, 'X.cue')).writeAsString(
+      'FILE "X.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n',
+    );
+    await writeFile(folder, 'X.iso', 1000);
+    await writeFile(folder, 'Y.iso', 3000);
+
+    await controller.openFolder(folder.path);
+    expect(
+      controller.games.map((game) => game.relativeName),
+      ['X.cue', 'X.iso', 'Y.iso'],
+    );
+    expect(controller.games.every((game) => game.canConvert), isTrue);
   }
 
   setUp(() async {
@@ -340,6 +390,60 @@ void main() {
       }
     });
 
+    test('two games that make the same .chd never run at the same time',
+        () async {
+      await openSameNameFolder();
+
+      // Every change in the games being converted is published to live:
+      // remember if X.cue and X.iso were ever there together.
+      var sameChdAtOnce = false;
+      void checkRunning() {
+        final running = fileNamesOf(controller.live.value.jobs);
+        if (running.contains('X.cue') && running.contains('X.iso')) {
+          sameChdAtOnce = true;
+        }
+      }
+
+      controller.live.addListener(checkRunning);
+
+      controller.setConcurrency(2);
+      final run = controller.startConversion();
+      // X.iso must wait for X.cue, so Y.iso (another name) takes the
+      // second slot.
+      expect(fake.startedFiles, ['X.cue', 'Y.iso']);
+      expect(fileNamesOf(controller.live.value.jobs), ['X.cue', 'Y.iso']);
+
+      // Y.iso ends while X.cue still runs: X.iso still waits, so the free
+      // slot stays empty.
+      fake.jobForFile('Y.iso').succeed();
+      await settle();
+      expect(fake.startedFiles, ['X.cue', 'Y.iso']);
+      expect(fileNamesOf(controller.live.value.jobs), ['X.cue']);
+      expect(controller.phase, AppPhase.converting);
+
+      // X.cue ends: now X.iso may start. (The real converter would skip it,
+      // since X.chd exists by then.)
+      fake.jobForFile('X.cue').succeed();
+      await settle();
+      expect(fake.startedFiles, ['X.cue', 'Y.iso', 'X.iso']);
+      expect(fileNamesOf(controller.live.value.jobs), ['X.iso']);
+
+      fake.jobForFile('X.iso').finish(
+            ResultStatus.skipped,
+            reason: 'A .chd with this name already exists',
+          );
+      await run;
+      controller.live.removeListener(checkRunning);
+
+      expect(controller.phase, AppPhase.finished);
+      expect(
+        controller.results.map((result) => result.name),
+        ['Y.iso', 'X.cue', 'X.iso'],
+      );
+      expect(fake.maxRunning, 2);
+      expect(sameChdAtOnce, isFalse);
+    });
+
     test('shutdown stops the run and waits for it to end', () async {
       final run = controller.startConversion();
       await controller.shutdown();
@@ -348,6 +452,83 @@ void main() {
       expect(controller.results.single.reason, 'Cancelled');
       expect(fake.startedNames, ['A']);
       await run;
+    });
+
+    test('shutdown right after the last game ends: history saved, no rescan',
+        () async {
+      final gamesBefore = controller.games;
+      final run = controller.startConversion();
+      fake.jobFor('A').succeed();
+      await settle();
+      fake.jobFor('B').succeed();
+      await settle();
+
+      // Called before the controller has even seen that C ended.
+      fake.jobFor('C').succeed();
+      await controller.shutdown();
+
+      expect(controller.phase, AppPhase.finished);
+      expect(
+        controller.results.map((result) => result.status),
+        [ResultStatus.ok, ResultStatus.ok, ResultStatus.ok],
+      );
+      // The folder was not scanned again: still the same list object.
+      expect(controller.games, same(gamesBefore));
+      final history = await controller.loadHistory();
+      expect(history.single.results, hasLength(3));
+      await run;
+    });
+
+    test('shutdown during the rescan at the end of a run does not wait for it',
+        () async {
+      final storage = SignallingStorage(storageDir);
+      final otherFake = FakeConverter();
+      final other = newController(otherFake, openStorage: () async => storage);
+      addTearDown(other.dispose);
+      await prepare(other);
+
+      var runEnded = false;
+      final run = other.startConversion();
+      unawaited(run.then((_) => runEnded = true));
+      otherFake.jobFor('A').succeed();
+      await settle();
+      otherFake.jobFor('B').succeed();
+      await settle();
+      // No settle() after the last game: that could let the whole end of
+      // the run happen before the test looks.
+      otherFake.jobFor('C').succeed();
+
+      // The history is saved first, then the folder is scanned again.
+      await storage.sessionSaved.future;
+      // A zero-length timer only fires once every pending microtask has run,
+      // so by then the controller has gone past saving the history and
+      // started the rescan. The rescan reads the disk, which needs more
+      // turns of the event loop than that, so it is still going on.
+      await Future<void>.delayed(Duration.zero);
+      expect(other.phase, AppPhase.converting); // Still finishing.
+      expect(runEnded, isFalse);
+
+      // The history is already saved, so shutdown returns at once. If it
+      // waited for the rescan, the run would have ended when it returns.
+      await other.shutdown();
+      expect(runEnded, isFalse);
+      expect(other.phase, AppPhase.converting);
+
+      // The rescan still ends on its own.
+      await run;
+      expect(other.phase, AppPhase.finished);
+      expect(await other.loadHistory(), hasLength(1));
+    });
+
+    test('startConversion and resume do nothing after shutdown', () async {
+      await controller.shutdown();
+      expect(controller.canStartConversion, isTrue);
+
+      await controller.startConversion();
+      controller.resume();
+      expect(fake.jobs, isEmpty);
+      expect(controller.phase, AppPhase.ready);
+      expect(controller.live.value, same(LiveProgress.idle));
     });
   });
 
@@ -433,6 +614,75 @@ void main() {
       fake.jobFor('C').succeed();
       await run;
       expect(controller.results, hasLength(3));
+    });
+
+    test('canPause only while games are waiting to start', () async {
+      // The UI reads canPause when the controller notifies its listeners.
+      final seen = <bool>[];
+      controller.addListener(() => seen.add(controller.canPause));
+
+      final run = controller.startConversion();
+      expect(controller.canPause, isTrue); // B and C are waiting.
+
+      fake.jobFor('A').succeed();
+      await settle();
+      expect(controller.canPause, isTrue); // C is waiting.
+
+      fake.jobFor('B').succeed();
+      await settle();
+      // C, the last game, is running: pausing would hold nothing back.
+      expect(namesOf(controller.live.value.jobs), ['C']);
+      expect(controller.canPause, isFalse);
+      expect(seen.last, isFalse); // The UI was told.
+      controller.pause();
+      expect(controller.isPausing, isFalse);
+
+      fake.jobFor('C').succeed();
+      await run;
+    });
+
+    test('with two at once, canPause is false once nothing waits', () async {
+      controller.setConcurrency(2);
+      final run = controller.startConversion();
+      expect(controller.canPause, isTrue); // C is waiting.
+
+      fake.jobFor('A').succeed();
+      await settle();
+      // B and C run, no game is left in the queue.
+      expect(namesOf(controller.live.value.jobs), ['B', 'C']);
+      expect(controller.canPause, isFalse);
+
+      fake.jobFor('B').succeed();
+      fake.jobFor('C').succeed();
+      await run;
+    });
+
+    test('pause, resume and cancel while a game waits for the same .chd',
+        () async {
+      await openSameNameFolder();
+      controller.setConcurrency(2);
+      final run = controller.startConversion();
+      fake.jobForFile('Y.iso').succeed();
+      await settle();
+      // Only X.cue runs; X.iso waits for it.
+      expect(fileNamesOf(controller.live.value.jobs), ['X.cue']);
+      expect(controller.canPause, isTrue);
+
+      controller.pause();
+      fake.jobForFile('X.cue').succeed();
+      await settle();
+      expect(controller.phase, AppPhase.paused);
+      expect(fake.startedFiles, ['X.cue', 'Y.iso']); // X.iso did not start.
+
+      controller.resume();
+      expect(controller.phase, AppPhase.converting);
+      expect(fileNamesOf(controller.live.value.jobs), ['X.iso']);
+      expect(controller.canPause, isFalse); // X.iso is the last game.
+
+      await controller.cancel();
+      await run;
+      expect(controller.phase, AppPhase.finished);
+      expect(controller.results.last.reason, 'Cancelled');
     });
   });
 
@@ -544,6 +794,56 @@ void main() {
       expect(live().completed, 4);
       expect(live().fraction, 1.0);
       expect(live().jobs, isEmpty);
+    });
+
+    test('a game that fails only counts for the work really done', () async {
+      // The time left is computed from the same bytes done and total, but it
+      // is not checked here: there is no estimate before 15 s of converting.
+      LiveProgress live() => controller.live.value;
+      final run = controller.startConversion(); // A 1000, B 3000, C 2000.
+
+      // A fails right away (for example a broken file): nothing was
+      // converted, and its 1000 bytes are no longer work to do.
+      fake.jobFor('A').finish(ResultStatus.failed, reason: 'Broken');
+      await settle();
+      expect(live().completed, 1);
+      expect(live().fraction, 0.0);
+
+      // B fails halfway through compressing: 3000 * 0.8 * 0.5 = 1200 bytes
+      // were really converted, the other 1800 leave the total.
+      final b = fake.jobFor('B');
+      b.report(ChdmanPhase.compressing, 50);
+      expect(live().fraction, closeTo(1200 / 5000, 1e-9));
+      b.finish(ResultStatus.failed, reason: 'chdman failed');
+      await settle();
+      expect(live().fraction, closeTo(1200 / (1200 + 2000), 1e-9));
+
+      final c = fake.jobFor('C');
+      c.report(ChdmanPhase.compressing, 50);
+      expect(live().fraction, closeTo((1200 + 800) / 3200, 1e-9));
+      c.succeed();
+      await run;
+      expect(live().fraction, 1.0);
+    });
+
+    test('when every game fails right away, the fraction still ends at 1',
+        () async {
+      LiveProgress live() => controller.live.value;
+      final run = controller.startConversion();
+
+      fake.jobFor('A').finish(ResultStatus.failed, reason: 'Broken');
+      await settle();
+      fake.jobFor('B').finish(ResultStatus.failed, reason: 'Broken');
+      await settle();
+      // Nothing was converted: only C's 2000 bytes are left to do.
+      expect(live().fraction, 0.0);
+
+      // Now no byte is left at all: games are counted instead.
+      fake.jobFor('C').finish(ResultStatus.failed, reason: 'Broken');
+      await run;
+      expect(live().completed, 3);
+      expect(live().fraction, 1.0);
+      expect(live().remaining, isNull);
     });
 
     test('is back to idle when another folder is opened', () async {
