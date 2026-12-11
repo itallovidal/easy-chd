@@ -1,7 +1,7 @@
 name: easy_chd
 description: Convert a whole folder of ISO and BIN/CUE games to CHD using chdman.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.13.0

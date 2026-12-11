@@ -45,7 +45,10 @@ replace_text() {
   local file=$1 old=$2 new=$3
   [[ -f $file ]] || fail "$file is missing. Was the platform folder created?"
   if grep -qF -- "$old" "$file"; then
-    OLD=$old NEW=$new perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$file"
+    # An explicit backup suffix (then removed): the perl shipped with Git Bash
+    # would otherwise leave a ".bak" copy next to the file.
+    OLD=$old NEW=$new perl -pi.orig -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$file"
+    rm -f "$file.orig"
     grep -qF -- "$new" "$file" || fail "Could not patch $file."
     echo "  patched       $file: $new"
   elif grep -qF -- "$new" "$file"; then
