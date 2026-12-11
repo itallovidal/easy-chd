@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Easy CHD
+Comment=Convert ISO and CUE/BIN games to CHD with chdman
+Exec=easy_chd
+Icon=easy_chd
+Terminal=false
+Categories=Utility;
+# Lets the taskbar match the running window to this entry (it's the
+# APPLICATION_ID set in linux/CMakeLists.txt by `flutter create`).
+StartupWMClass=io.github.easychd.easy_chd
