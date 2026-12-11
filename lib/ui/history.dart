@@ -153,7 +153,13 @@ class _SessionTile extends StatelessWidget {
           else
             SizedBox(
               height: _tableHeight(session.results.length),
-              child: ResultsTable(results: session.results, totals: totals),
+              child: ResultsTable(
+                results: session.results,
+                totals: totals,
+                // The run's real time, as in "took …" above. (The sum of
+                // the games' times is too big when two ran at once.)
+                totalTime: session.elapsed,
+              ),
             ),
         ],
       ),

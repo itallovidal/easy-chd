@@ -1,24 +1,37 @@
-// Widget tests for the parts of the screen that only show data.
+// Widget tests for the parts of the screen that only show data, plus the
+// "Delete originals?" step of the home page.
 //
-// They get plain data (lists of games / results / runs, a chdman version,
-// live progress numbers), so they need no plugins, no files and no chdman.
+// Most tests get plain data (lists of games / results / runs, a chdman
+// version, live progress numbers), so they need no plugins, no files and no
+// chdman. The home page tests use a real ConversionController with a fake
+// converter and small game files in a temporary folder; they need no
+// plugins either (the drop zone only listens for drops, it never calls its
+// plugin by itself).
 // (This file also stops `flutter create .` from adding its default counter
 // test, which would fail on this app.)
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:easy_chd/conversion_controller.dart';
+import 'package:easy_chd/core/app_storage.dart';
 import 'package:easy_chd/core/chdman.dart';
+import 'package:easy_chd/core/converter.dart';
 import 'package:easy_chd/core/format.dart';
 import 'package:easy_chd/core/models.dart';
 import 'package:easy_chd/ui/chdman_banner.dart';
 import 'package:easy_chd/ui/confirm_dialogs.dart';
+import 'package:easy_chd/ui/folder_drop_zone.dart';
 import 'package:easy_chd/ui/game_list.dart';
 import 'package:easy_chd/ui/history.dart';
+import 'package:easy_chd/ui/home_page.dart';
 import 'package:easy_chd/ui/options_bar.dart';
 import 'package:easy_chd/ui/progress_panel.dart';
 import 'package:easy_chd/ui/results_table.dart';
 import 'package:easy_chd/ui/run_controls.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 /// Puts [child] in the minimal app it needs (theme, text direction,
 /// tooltips, dialogs).
@@ -109,6 +122,71 @@ const _done = Game(
 );
 const _games = [_okami, _crash, _done];
 
+/// A stand-in for the real [Converter] (`implements` gives it the same
+/// public members without any of its code). It runs no chdman: it writes
+/// down the options of every game it is asked to convert, and that game
+/// only ends (as failed) when the run is cancelled.
+class _RecordingConverter implements Converter {
+  @override
+  final Chdman chdman = Chdman('fake');
+
+  /// The options of every convert() call, in order.
+  final List<ConversionOptions> calls = [];
+
+  @override
+  Future<ConversionResult> convert(
+    Game game,
+    ConversionOptions options, {
+    void Function(ChdmanProgress progress)? onProgress,
+    CancelToken? cancel,
+  }) {
+    calls.add(options);
+    final result = Completer<ConversionResult>();
+    cancel?.onCancel(
+      () => result.complete(
+        ConversionResult(
+          gamePath: game.path,
+          name: game.relativeName,
+          status: ResultStatus.failed,
+          originalBytes: game.sizeBytes,
+          elapsed: Duration.zero,
+          reason: 'Cancelled',
+        ),
+      ),
+    );
+    return result.future;
+  }
+}
+
+/// An [AppStorage] that keeps nothing and never touches the disk. (Real
+/// file access does not finish inside a widget test's fake clock.)
+class _MemoryStorage extends AppStorage {
+  _MemoryStorage() : super(Directory.systemTemp);
+
+  @override
+  Future<String?> loadChdmanPath() async => null;
+
+  @override
+  Future<void> saveChdmanPath(String path) async {}
+
+  @override
+  Future<List<HistorySession>> loadHistory() async => [];
+
+  @override
+  Future<void> appendSession(HistorySession session) async {}
+}
+
+/// Makes the folder [name] inside [parent], with a small .iso file for each
+/// name in [gameFiles], and returns the folder's path.
+String _gamesFolder(Directory parent, String name, List<String> gameFiles) {
+  final folder = Directory(p.join(parent.path, name))..createSync();
+  for (final file in gameFiles) {
+    File(p.join(folder.path, file))
+        .writeAsBytesSync(List<int>.filled(1000, 0));
+  }
+  return folder.path;
+}
+
 void main() {
   group('ResultsTable', () {
     testWidgets('shows one row per result with its status', (tester) async {
@@ -148,6 +226,32 @@ void main() {
         // Same text in the "Okami" row and in the totals row.
         findsNWidgets(2),
       );
+      // Without a run time, the totals row adds up the games' times
+      // (1m 30s + 5s + 0s).
+      expect(find.text(formatDuration(totals.elapsed)), findsOneWidget);
+    });
+
+    testWidgets('shows the run time in the totals row when given', (
+      tester,
+    ) async {
+      final totals = ResultTotals.of(_results);
+      await tester.pumpWidget(
+        _app(
+          ResultsTable(
+            results: _results,
+            totals: totals,
+            // Games converted at the same time: the run took less than the
+            // sum of the games' times (1m 35s).
+            totalTime: const Duration(minutes: 1),
+          ),
+        ),
+      );
+
+      expect(find.text('1m 00s'), findsOneWidget);
+      expect(find.text(formatDuration(totals.elapsed)), findsNothing);
+      // Each game keeps its own time.
+      expect(find.text('1m 30s'), findsOneWidget);
+      expect(find.text('5s'), findsOneWidget);
     });
 
     testWidgets('shows a placeholder when there are no results yet', (
@@ -652,12 +756,107 @@ void main() {
 
       expect(find.text('Okami.iso'), findsOneWidget);
       expect(find.text('Total'), findsOneWidget);
+      // The totals row shows how long the run took (session.elapsed), not
+      // the sum of the games' times (1m 35s).
+      expect(find.text('12m 03s'), findsOneWidget);
+      expect(find.text('1m 35s'), findsNothing);
     });
 
     testWidgets('says when there is no history yet', (tester) async {
       await tester.pumpWidget(_app(const HistoryList(sessions: [])));
 
       expect(find.text('No conversions yet.'), findsOneWidget);
+    });
+  });
+
+  group('HomePage "Delete originals?"', () {
+    late Directory tempDir;
+    late String secondFolder;
+    late _RecordingConverter converter;
+    late ConversionController controller;
+
+    setUp(() async {
+      tempDir = Directory.systemTemp.createTempSync('easy_chd_home_page_');
+      final firstFolder = _gamesFolder(tempDir, 'first', ['A.iso']);
+      secondFolder = _gamesFolder(tempDir, 'second', ['B.iso', 'C.iso']);
+      converter = _RecordingConverter();
+      controller = ConversionController(
+        converterFactory: (_) => converter,
+        probe: (_) async => const ChdmanInfo(version: '0.289'),
+        finder: ({savedPath}) async => '/fake/chdman',
+        openStorage: () async => _MemoryStorage(),
+      );
+      // setUp runs outside the widget test's fake clock, so the real file
+      // access of the folder scan works here.
+      await controller.init();
+      await controller.openFolder(firstFolder);
+      controller.setDeleteOriginals(true);
+    });
+
+    tearDown(() {
+      controller.dispose();
+      tempDir.deleteSync(recursive: true);
+    });
+
+    /// Shows the home page and presses "Convert": the dialog opens.
+    Future<void> pressConvert(WidgetTester tester) async {
+      _useWindowSize(tester, 1200, 900);
+      await tester.pumpWidget(
+        MaterialApp(home: HomePage(controller: controller)),
+      );
+      await tester.tap(find.text('Convert 1 game'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete originals?'), findsOneWidget);
+    }
+
+    /// The drop zone of the home page.
+    FolderDropZone dropZone(WidgetTester tester) =>
+        tester.widget<FolderDropZone>(find.byType(FolderDropZone));
+
+    testWidgets('starts the run when the folder did not change', (
+      tester,
+    ) async {
+      await pressConvert(tester);
+      await tester.tap(find.text('Convert and delete'));
+      // Not pumpAndSettle(): the bar of a game with no progress yet moves
+      // forever, so the screen never "settles" during a run.
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(controller.phase, AppPhase.converting);
+      expect(converter.calls, hasLength(1));
+      expect(converter.calls.single.deleteOriginals, isTrue);
+
+      // Ends the run. Unlike cancel(), shutdown() does not scan the folder
+      // again, which would need real file access.
+      await controller.shutdown();
+      await tester.pump();
+      expect(controller.phase, AppPhase.finished);
+    });
+
+    testWidgets('does not start when another folder was opened meanwhile', (
+      tester,
+    ) async {
+      await pressConvert(tester);
+      // Drops are ignored while the dialog is open...
+      expect(dropZone(tester).enabled, isFalse);
+
+      // ...but if another folder still got opened (desktop_drop delivers
+      // drops even under a dialog), the answer must not apply to it.
+      // runAsync lets the real file access of the scan finish.
+      await tester.runAsync(() => controller.openFolder(secondFolder));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Convert and delete'));
+      await tester.pumpAndSettle();
+
+      expect(converter.calls, isEmpty);
+      expect(controller.phase, AppPhase.ready);
+      expect(
+        find.text(
+          'The folder changed; please review it and press Convert again.',
+        ),
+        findsOneWidget,
+      );
+      expect(dropZone(tester).enabled, isTrue);
     });
   });
 }

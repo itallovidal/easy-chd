@@ -54,6 +54,12 @@ class _HomePageState extends State<HomePage> {
   /// the user closes the window).
   late final AppLifecycleListener _lifecycleListener;
 
+  /// True while a confirmation dialog is open (see [_confirm]). The drop
+  /// zone ignores drops meanwhile: desktop_drop delivers them even when a
+  /// dialog covers the page, and a folder dropped "under" the dialog must
+  /// not replace the one the question is about.
+  bool _isDialogOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -107,6 +113,9 @@ class _HomePageState extends State<HomePage> {
     final runActive =
         c.phase == AppPhase.converting || c.phase == AppPhase.paused;
     final showResults = runActive || c.phase == AppPhase.finished;
+    // No other folder during a run, nor while a question about this one is
+    // on screen.
+    final canChangeFolder = !runActive && !_isDialogOpen;
     final message = c.message;
     final folder = c.folder;
 
@@ -125,7 +134,7 @@ class _HomePageState extends State<HomePage> {
       if (message != null)
         _MessageLine(message: message, onClose: c.clearMessage),
       if (folder != null) ...[
-        _buildDropZone(c, folder, enabled: !runActive),
+        _buildDropZone(c, folder, enabled: canChangeFolder),
         if (c.games.isNotEmpty) _buildOptions(c, enabled: !runActive),
         if (runActive) _buildRunControls(c) else _buildConvertButton(c),
         if (showResults) _buildProgressPanel(c),
@@ -137,7 +146,7 @@ class _HomePageState extends State<HomePage> {
     if (folder == null) {
       return _PageLayout(
         topBlocks: topBlocks,
-        fill: _buildDropZone(c, null, enabled: !runActive),
+        fill: _buildDropZone(c, null, enabled: canChangeFolder),
         minFillHeight: _minDropZoneHeight,
       );
     }
@@ -243,7 +252,17 @@ class _HomePageState extends State<HomePage> {
     );
     if (!showResults) return gameList;
 
-    final results = ResultsTable(results: c.results, totals: c.totals);
+    final results = ResultsTable(
+      results: c.results,
+      totals: c.totals,
+      // The run's real (converting) time for the "Total" row: adding up the
+      // games' times would count the same minutes twice when two games run
+      // at once. Read here, so the table rebuilds with the page (when a game
+      // finishes, for example) and not on every progress update. During a
+      // run it can be a little behind the progress panel's "Elapsed"; the
+      // page rebuilds when the run ends, so then it is the final time.
+      totalTime: c.live.value.elapsed,
+    );
     if (sideBySide) {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -272,17 +291,35 @@ class _HomePageState extends State<HomePage> {
   Future<void> _startConversion() async {
     final c = widget.controller;
     if (c.deleteOriginals) {
+      // The user's "yes" only covers the folder and the games shown now, so
+      // they are remembered here and compared once the dialog is closed.
+      final folder = c.folder;
+      final games = c.games;
       // Only these games are converted, so only their originals can be
       // deleted (the others are skipped or fail right away).
-      final games = c.games.where((game) => game.canConvert);
+      final convertible = games.where((game) => game.canConvert);
       final totalBytes =
-          games.fold<int>(0, (sum, game) => sum + game.sizeBytes);
-      final confirmed = await confirmDeleteOriginals(
-        context,
-        gameCount: games.length,
-        totalBytes: totalBytes,
+          convertible.fold<int>(0, (sum, game) => sum + game.sizeBytes);
+      final confirmed = await _confirm(
+        () => confirmDeleteOriginals(
+          context,
+          gameCount: convertible.length,
+          totalBytes: totalBytes,
+        ),
       );
-      if (!confirmed) return;
+      // `mounted` is false when the page was closed meanwhile.
+      if (!confirmed || !mounted) return;
+
+      // Another folder was opened (or this one scanned again) while the
+      // dialog was open: the user did not agree to delete THOSE originals.
+      // `identical` asks "is it the very same list object?"; the controller
+      // makes a new list on every scan, so this catches any new scan.
+      if (c.folder != folder || !identical(c.games, games)) {
+        c.showMessage(
+          'The folder changed; please review it and press Convert again.',
+        );
+        return;
+      }
     }
     // Checked again: things may have changed while the dialog was open.
     if (!c.canStartConversion) return;
@@ -292,10 +329,23 @@ class _HomePageState extends State<HomePage> {
   /// Asks for confirmation, then cancels the run.
   Future<void> _cancelRun() async {
     final c = widget.controller;
-    final confirmed = await confirmStopConverting(context);
+    final confirmed = await _confirm(() => confirmStopConverting(context));
     // The run may have ended while the dialog was open.
     if (!confirmed || !c.canCancel) return;
     await c.cancel();
+  }
+
+  /// Shows a confirmation dialog by calling [ask], and returns its answer.
+  /// The drop zone ignores drops until the dialog is closed (see
+  /// [_isDialogOpen]).
+  Future<bool> _confirm(Future<bool> Function() ask) async {
+    setState(() => _isDialogOpen = true);
+    try {
+      return await ask();
+    } finally {
+      // `finally` runs however the dialog ended, even after an error.
+      if (mounted) setState(() => _isDialogOpen = false);
+    }
   }
 
   /// Opens the history page on top of this one.

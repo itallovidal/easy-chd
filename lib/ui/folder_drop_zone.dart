@@ -27,7 +27,9 @@ class FolderDropZone extends StatefulWidget {
   /// Called with a message when the drop or the folder dialog failed.
   final ValueChanged<String> onError;
 
-  /// False while converting: drops and clicks are ignored.
+  /// False while converting, or while a confirmation dialog covers the page:
+  /// drops and clicks are ignored. (desktop_drop still delivers drops under
+  /// a dialog, so the page must switch the zone off itself.)
   final bool enabled;
 
   @override

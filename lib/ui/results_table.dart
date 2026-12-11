@@ -9,12 +9,25 @@ import '../core/models.dart';
 const _dash = '—';
 
 class ResultsTable extends StatefulWidget {
-  const ResultsTable({super.key, required this.results, required this.totals});
+  const ResultsTable({
+    super.key,
+    required this.results,
+    required this.totals,
+    this.totalTime,
+  });
 
   final List<ConversionResult> results;
 
   /// Totals of [results], for the last row.
   final ResultTotals totals;
+
+  /// How long the whole run took, shown in the "Time" cell of the last row.
+  ///
+  /// When null, that cell shows [ResultTotals.elapsed], the sum of the
+  /// games' own times. That sum is too big when games were converted at the
+  /// same time (two games of 10 minutes side by side add up to 20 minutes,
+  /// but the run took 10), so pass the run's real time whenever it is known.
+  final Duration? totalTime;
 
   @override
   State<ResultsTable> createState() => _ResultsTableState();
@@ -145,7 +158,13 @@ class _ResultsTableState extends State<ResultsTable> {
             style: bold,
           ),
         ),
-        DataCell(Text(formatDuration(totals.elapsed), style: bold)),
+        // `??` uses the value on its right when the one on its left is null.
+        DataCell(
+          Text(
+            formatDuration(widget.totalTime ?? totals.elapsed),
+            style: bold,
+          ),
+        ),
         DataCell(Text(summary, style: bold)),
       ],
     );
