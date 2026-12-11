@@ -857,6 +857,106 @@ void main() {
     });
   });
 
+  group('single game and openPath', () {
+    test('openGameFile lists only that game of its folder', () async {
+      final b = p.join(gamesDir.path, 'B.iso');
+
+      await controller.openGameFile(b);
+
+      expect(controller.phase, AppPhase.ready);
+      expect(controller.games.map((game) => game.relativeName), ['B.iso']);
+      expect(controller.folder, gamesDir.path);
+      expect(controller.singleGamePath, b);
+      expect(controller.sourcePath, b);
+      expect(controller.message, isNull);
+    });
+
+    test('a single game stays alone after its run', () async {
+      final b = p.join(gamesDir.path, 'B.iso');
+      await controller.openGameFile(b);
+
+      final run = controller.startConversion();
+      expect(controller.runTotal, 1);
+      expect(fake.startedNames, ['B']);
+      fake.jobFor('B').succeed();
+      await run;
+
+      expect(controller.phase, AppPhase.finished);
+      // The end-of-run scan looked at B.iso only, not at A.iso and C.iso.
+      expect(controller.games.map((game) => game.relativeName), ['B.iso']);
+      expect(controller.singleGamePath, b);
+      final history = await controller.loadHistory();
+      expect(history.first.folder, gamesDir.path);
+    });
+
+    test('openFolder after a single game lists the whole folder', () async {
+      await controller.openGameFile(p.join(gamesDir.path, 'B.iso'));
+
+      await controller.openFolder(gamesDir.path);
+
+      expect(controller.singleGamePath, isNull);
+      expect(controller.sourcePath, gamesDir.path);
+      expect(
+        controller.games.map((game) => game.displayName),
+        ['A', 'B', 'C'],
+      );
+    });
+
+    test('openPath opens a folder as a folder and a game as a game', () async {
+      final c = p.join(gamesDir.path, 'C.iso');
+
+      await controller.openPath(c);
+      expect(controller.singleGamePath, c);
+      expect(controller.games.map((game) => game.displayName), ['C']);
+
+      await controller.openPath(gamesDir.path);
+      expect(controller.singleGamePath, isNull);
+      expect(
+        controller.games.map((game) => game.displayName),
+        ['A', 'B', 'C'],
+      );
+    });
+
+    test('openPath refuses other files and missing paths', () async {
+      final text = await writeFile(gamesDir, 'readme.txt', 10);
+
+      await controller.openPath(text.path);
+      expect(controller.message, contains('.iso and .cue'));
+      // Nothing else changed.
+      expect(controller.sourcePath, gamesDir.path);
+      expect(controller.games, hasLength(3));
+
+      await controller.openPath(p.join(gamesDir.path, 'Missing.iso'));
+      expect(controller.message, contains('does not exist'));
+
+      await controller.openPath('  ');
+      expect(controller.message, contains('Please drop'));
+      expect(controller.games, hasLength(3));
+    });
+
+    test('openGameFile refuses a file that is not a game', () async {
+      final text = await writeFile(gamesDir, 'readme.txt', 10);
+
+      await controller.openGameFile(text.path);
+
+      expect(controller.message, contains('.iso or .cue'));
+      expect(controller.singleGamePath, isNull);
+      expect(controller.games, hasLength(3));
+    });
+
+    test('nothing can be opened during a run', () async {
+      final run = controller.startConversion();
+
+      await controller.openPath(p.join(gamesDir.path, 'B.iso'));
+      await controller.openGameFile(p.join(gamesDir.path, 'B.iso'));
+
+      expect(controller.singleGamePath, isNull);
+      expect(controller.games, hasLength(3));
+      await controller.cancel();
+      await run;
+    });
+  });
+
   group('history', () {
     test('loadHistory returns the saved runs, newest first', () async {
       final storage = AppStorage(storageDir);

@@ -62,6 +62,8 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
 - **Drop a folder** onto the window, or pick one with the folder dialog.
 - Finds every `.iso` and `.cue` in it, **including subfolders**, and shows
   their sizes.
+- **Or convert a single game**: drop an `.iso` or `.cue` file (or click
+  **Choose game…**) and only that game is listed and converted.
 - **ISO** → `chdman createdvd -hs 2048` (the hunk size PCSX2 recommends).
   **CUE/BIN** → `chdman createcd`.
 - Each `.chd` is saved **next to the original, with the same name**
@@ -195,8 +197,9 @@ Other distros usually have a `mame-tools` package too.
 
 ## Usage
 
-1. **Drop a folder** onto the window (or pick one). Easy CHD scans it and all
-   its subfolders.
+1. **Drop a folder** onto the window (or click **Choose folder…**). Easy CHD
+   scans it and all its subfolders. To convert just one game, drop its
+   `.iso` or `.cue` file instead (or click **Choose game…**).
 2. **Review the list**: every game found, with its size. Games that already
    have a `.chd` will be skipped, and games that can't be converted (for
    example a `.cue` whose `.bin` is missing) show the reason.

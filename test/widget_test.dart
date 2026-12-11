@@ -268,6 +268,60 @@ void main() {
     });
   });
 
+  group('FolderDropZone', () {
+    /// A drop zone that ignores what it is given.
+    FolderDropZone zone({
+      String? folder,
+      String? singleGamePath,
+      bool enabled = true,
+    }) =>
+        FolderDropZone(
+          folder: folder,
+          singleGamePath: singleGamePath,
+          enabled: enabled,
+          onPathChosen: (_) {},
+          onError: (_) {},
+        );
+
+    testWidgets('offers a folder or a game before anything is chosen', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_app(zone()));
+
+      expect(find.text('Drop a folder or a game here'), findsOneWidget);
+      expect(find.text('Choose folder…'), findsOneWidget);
+      expect(find.text('Choose game…'), findsOneWidget);
+    });
+
+    testWidgets('shows the game when a single game was opened', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(zone(folder: '/games', singleGamePath: '/games/Okami.iso')),
+      );
+
+      expect(find.text('/games/Okami.iso'), findsOneWidget);
+      expect(find.text('Choose folder…'), findsOneWidget);
+      expect(find.text('Choose game…'), findsOneWidget);
+    });
+
+    testWidgets('disables its buttons while disabled', (tester) async {
+      await tester.pumpWidget(_app(zone(folder: '/games', enabled: false)));
+
+      expect(_button(tester, 'Choose folder…').enabled, isFalse);
+      expect(_button(tester, 'Choose game…').enabled, isFalse);
+    });
+
+    testWidgets('fits in a narrow window', (tester) async {
+      _useWindowSize(tester, 360, 400);
+      await tester.pumpWidget(
+        _app(zone(folder: '/a/very/long/folder/name/with/many/parts/in/it')),
+      );
+
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('GameList', () {
     testWidgets('shows the games and the total size', (tester) async {
       await tester.pumpWidget(
@@ -859,4 +913,5 @@ void main() {
       expect(dropZone(tester).enabled, isTrue);
     });
   });
+
 }

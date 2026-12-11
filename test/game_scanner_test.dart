@@ -122,4 +122,73 @@ void main() {
   test('returns an empty list for a folder that does not exist', () async {
     expect(await scanFolder(p.join(root, 'missing')), isEmpty);
   });
+
+  group('scanGameFile', () {
+    test('lists only that game, named by its file name', () async {
+      final iso =
+          await createFile(p.join(onimusha, '$onimusha.iso'), size: 100);
+      // Other games in the same folder are not listed.
+      await createFile(p.join(onimusha, 'Other.iso'), size: 10);
+
+      final games = await scanGameFile(iso);
+
+      expect(games, hasLength(1));
+      final game = games.single;
+      expect(game.path, iso);
+      expect(game.relativeName, '$onimusha.iso');
+      expect(game.kind, GameKind.iso);
+      expect(game.sizeBytes, 100);
+      expect(game.canConvert, isTrue);
+    });
+
+    test('brings the tracks and the fix of a .cue', () async {
+      final cue = await createFile(
+        p.join(accented, 'Jogo (USA).cue'),
+        text: 'FILE "Jogo (USA).bin" BINARY\n'
+            '  TRACK 01 MODE2/2352\n'
+            '    INDEX 01 00:00:00\n',
+      );
+      final bin = await createFile(p.join(accented, 'Jogo.bin'), size: 200);
+
+      final game = (await scanGameFile(cue)).single;
+
+      expect(game.kind, GameKind.cue);
+      expect(game.dataFiles, [cue, bin]);
+      expect(
+        game.pendingCueFix,
+        const CueFix(from: 'Jogo (USA).bin', to: 'Jogo.bin'),
+      );
+    });
+
+    test('knows when the game was already converted', () async {
+      final iso = await createFile('Done.iso', size: 10);
+      await createFile('Done.chd', size: 5);
+
+      final game = (await scanGameFile(iso)).single;
+
+      expect(game.alreadyConverted, isTrue);
+      expect(game.canConvert, isFalse);
+    });
+
+    test('accepts a relative path and any letter case', () async {
+      final upper = await createFile('UPPER.ISO', size: 50);
+
+      final game = (await scanGameFile(p.relative(upper))).single;
+
+      expect(game.path, upper);
+    });
+
+    test('returns an empty list for a game that does not exist', () async {
+      expect(await scanGameFile(p.join(root, 'Missing.iso')), isEmpty);
+    });
+
+    test('refuses a file that is not a game', () async {
+      final text = await createFile('readme.txt', text: 'hello');
+
+      expect(() => scanGameFile(text), throwsArgumentError);
+      expect(isGameFile(text), isFalse);
+      expect(isGameFile('Game.ISO'), isTrue);
+      expect(isGameFile('Game.cue'), isTrue);
+    });
+  });
 }

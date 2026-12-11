@@ -297,6 +297,7 @@ class ConversionController extends ChangeNotifier {
   String? _chdmanPath;
   ChdmanInfo? _chdmanInfo;
   String? _folder;
+  String? _singleGamePath;
   List<Game> _games = const [];
   final List<ConversionResult> _results = [];
   int _runTotal = 0;
@@ -355,8 +356,17 @@ class ConversionController extends ChangeNotifier {
   /// chdman was not found.
   ChdmanInfo? get chdmanInfo => _chdmanInfo;
 
-  /// The folder being converted, or null.
+  /// The folder being converted, or null. When a single game was opened
+  /// (see [openGameFile]) this is the folder that contains it.
   String? get folder => _folder;
+
+  /// The game file opened with [openGameFile], or null when a whole folder
+  /// was opened (or nothing yet).
+  String? get singleGamePath => _singleGamePath;
+
+  /// What the user opened: [singleGamePath] for a single game, otherwise
+  /// [folder]. Null before anything was opened.
+  String? get sourcePath => _singleGamePath ?? _folder;
 
   /// Games found in [folder].
   List<Game> get games => _games;
@@ -376,8 +386,8 @@ class ConversionController extends ChangeNotifier {
   /// the end of the run.
   int get runTotal => _runTotal;
 
-  /// A message for the user (e.g. "Please drop a folder, not a file"),
-  /// or null. Cleared by the next action.
+  /// A message for the user (e.g. "That file is not a game"), or null.
+  /// Cleared by the next action.
   String? get message => _message;
 
   /// Whether games are being converted or the run is finishing. False while
@@ -476,7 +486,39 @@ class ConversionController extends ChangeNotifier {
     }
   }
 
-  /// The user dropped or picked [path]. Must be a directory; scans it.
+  /// The user dropped or picked [path]: opens it as a folder ([openFolder])
+  /// or as a single game ([openGameFile]), depending on what it is. Anything
+  /// else (another kind of file, a path that does not exist) only shows a
+  /// message.
+  Future<void> openPath(String path) async {
+    if (_runInProgress) return;
+    _message = null;
+
+    if (path.trim().isEmpty) {
+      _message = 'Please drop a folder or a game from your file manager.';
+      _notify();
+      return;
+    }
+
+    final normalized = p.normalize(path);
+    final type = await FileSystemEntity.type(normalized);
+    // Checked again after the await: a run may have started in the meantime.
+    if (_runInProgress) return;
+
+    if (type == FileSystemEntityType.directory) {
+      await openFolder(normalized);
+    } else if (type == FileSystemEntityType.file && isGameFile(normalized)) {
+      await openGameFile(normalized);
+    } else {
+      _message = type == FileSystemEntityType.notFound
+          ? 'That file or folder does not exist: $normalized'
+          : 'Easy CHD converts .iso and .cue files, or folders that '
+              'contain them.';
+      _notify();
+    }
+  }
+
+  /// The user chose the folder [path]: scans it and every subfolder.
   Future<void> openFolder(String path) async {
     if (_runInProgress) return;
     _message = null;
@@ -491,18 +533,60 @@ class ConversionController extends ChangeNotifier {
 
     // p.normalize removes a trailing separator and any "." / ".." parts.
     final folder = p.normalize(path);
-    final isDirectory = await FileSystemEntity.isDirectory(folder);
+    final type = await FileSystemEntity.type(folder);
     // Checked again after the await: a run may have started in the meantime.
     if (_runInProgress) return;
 
-    if (!isDirectory) {
-      _message = 'Please drop a folder, not a file.';
+    if (type != FileSystemEntityType.directory) {
+      _message = type == FileSystemEntityType.notFound
+          ? 'That folder does not exist: $folder'
+          : 'Please choose a folder, not a file.';
       _notify();
       return;
     }
 
+    await _openSource(folder: folder, scan: () => scanFolder(folder));
+  }
+
+  /// The user chose the single game file [path] (an `.iso` or a `.cue`):
+  /// lists only that game, not the rest of its folder.
+  Future<void> openGameFile(String path) async {
+    if (_runInProgress) return;
+    _message = null;
+
+    final file = p.normalize(p.absolute(path.trim()));
+    if (!isGameFile(file)) {
+      _message = 'Please choose an .iso or .cue file.';
+      _notify();
+      return;
+    }
+    final isFile = await FileSystemEntity.isFile(file);
+    // Checked again after the await: a run may have started in the meantime.
+    if (_runInProgress) return;
+
+    if (!isFile) {
+      _message = 'That file does not exist: $file';
+      _notify();
+      return;
+    }
+
+    await _openSource(
+      folder: p.dirname(file),
+      singleGamePath: file,
+      scan: () => scanGameFile(file),
+    );
+  }
+
+  /// Shows [folder] (and [singleGamePath], for a single game) and lists the
+  /// games that [scan] finds. Shared by [openFolder] and [openGameFile].
+  Future<void> _openSource({
+    required String folder,
+    String? singleGamePath,
+    required Future<List<Game>> Function() scan,
+  }) async {
     final scanId = ++_scanId;
     _folder = folder;
+    _singleGamePath = singleGamePath;
     _games = const [];
     _results.clear();
     _runTotal = 0;
@@ -511,18 +595,23 @@ class ConversionController extends ChangeNotifier {
     _notify();
 
     try {
-      final games = await scanFolder(folder);
+      final games = await scan();
       if (scanId != _scanId) return; // A newer folder replaced this one.
       _games = List.unmodifiable(games);
       _phase = AppPhase.ready;
       if (games.isEmpty) {
-        _message = 'No .iso or .cue files were found in this folder.';
+        _message = singleGamePath == null
+            ? 'No .iso or .cue files were found in this folder.'
+            : 'Could not read this game: $singleGamePath';
       }
     } catch (error) {
       if (scanId != _scanId) return;
       _folder = null;
+      _singleGamePath = null;
       _phase = AppPhase.noFolder;
-      _message = 'Could not read the folder: $error';
+      _message = singleGamePath == null
+          ? 'Could not read the folder: $error'
+          : 'Could not read the game: $error';
     }
     _notify();
   }
@@ -542,8 +631,14 @@ class ConversionController extends ChangeNotifier {
       return;
     }
 
+    final singleGamePath = _singleGamePath;
     final run = _Run(
       folder: folder,
+      // Scans the same thing again at the end of the run: the folder, or
+      // only the single game that was opened.
+      rescan: singleGamePath == null
+          ? () => scanFolder(folder)
+          : () => scanGameFile(singleGamePath),
       converter: converter,
       games: _games,
       // The options cannot change during a run, so they are read once here.
@@ -809,10 +904,11 @@ class ConversionController extends ChangeNotifier {
 
       // Scan again so the games converted just now show "Already converted"
       // and pressing "Convert" a second time only retries the failed ones.
+      // A single game stays a single game: only that file is scanned.
       // Skipped when the app is closing: nobody would see the list.
       if (!_isShuttingDown && !_disposed) {
         try {
-          _games = List.unmodifiable(await scanFolder(run.folder));
+          _games = List.unmodifiable(await run.rescan());
         } catch (error) {
           debugPrint('Easy CHD: could not rescan the folder: $error');
         }
@@ -950,6 +1046,7 @@ class ConversionController extends ChangeNotifier {
 class _Run {
   _Run({
     required this.folder,
+    required this.rescan,
     required this.converter,
     required this.options,
     required List<Game> games,
@@ -959,6 +1056,12 @@ class _Run {
             .fold<int>(0, (sum, game) => sum + game.sizeBytes);
 
   final String folder;
+
+  /// Lists the games again at the end of the run (see
+  /// [ConversionController._finishRun]): the whole folder, or only the
+  /// single game that was opened.
+  final Future<List<Game>> Function() rescan;
+
   final Converter converter;
   final ConversionOptions options;
 

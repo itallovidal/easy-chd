@@ -42,6 +42,25 @@ Future<List<Game>> scanFolder(String root) async {
   return games;
 }
 
+/// Whether [path] names a game file (`.iso` or `.cue`, any letter case). Only
+/// looks at the name: the file may not exist.
+bool isGameFile(String path) => _isGameFile(path);
+
+/// Scans the single game file [path] (an `.iso` or a `.cue`), for converting
+/// one game without its folder. Returns a list (like [scanFolder]) with that
+/// one game, whose [Game.relativeName] is just the file name.
+///
+/// Returns an empty list when the file cannot be read any more. Throws an
+/// [ArgumentError] when [path] is not an `.iso` or `.cue` file name.
+Future<List<Game>> scanGameFile(String path) async {
+  if (!_isGameFile(path)) {
+    throw ArgumentError.value(path, 'path', 'not an .iso or .cue file');
+  }
+  final file = p.normalize(p.absolute(path));
+  final game = await _scanGame(p.dirname(file), file);
+  return game == null ? const [] : [game];
+}
+
 /// Lists every game file below [root].
 ///
 /// Walks one folder at a time instead of using a single recursive `list()`,

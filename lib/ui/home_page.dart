@@ -165,8 +165,9 @@ class _HomePageState extends State<HomePage> {
   }) {
     return FolderDropZone(
       folder: folder,
+      singleGamePath: folder == null ? null : c.singleGamePath,
       enabled: enabled,
-      onFolderChosen: (path) => unawaited(c.openFolder(path)),
+      onPathChosen: (path) => unawaited(c.openPath(path)),
       onError: c.showMessage,
     );
   }
@@ -291,9 +292,10 @@ class _HomePageState extends State<HomePage> {
   Future<void> _startConversion() async {
     final c = widget.controller;
     if (c.deleteOriginals) {
-      // The user's "yes" only covers the folder and the games shown now, so
-      // they are remembered here and compared once the dialog is closed.
-      final folder = c.folder;
+      // The user's "yes" only covers the folder (or game) and the games
+      // shown now, so they are remembered here and compared once the dialog
+      // is closed.
+      final source = c.sourcePath;
       final games = c.games;
       // Only these games are converted, so only their originals can be
       // deleted (the others are skipped or fail right away).
@@ -314,7 +316,7 @@ class _HomePageState extends State<HomePage> {
       // dialog was open: the user did not agree to delete THOSE originals.
       // `identical` asks "is it the very same list object?"; the controller
       // makes a new list on every scan, so this catches any new scan.
-      if (c.folder != folder || !identical(c.games, games)) {
+      if (c.sourcePath != source || !identical(c.games, games)) {
         c.showMessage(
           'The folder changed; please review it and press Convert again.',
         );
