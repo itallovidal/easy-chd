@@ -223,7 +223,7 @@ Other distros usually have a `mame-tools` package too.
 
 Settings (`settings.json`) and history (`history.json`) live in the app's
 support folder. By default that's
-`%APPDATA%\io.github.easychd\easy_chd\` on Windows and
+`%APPDATA%\io.github.easychd\Easy CHD\` on Windows and
 `~/.local/share/io.github.easychd.easy_chd/` on Linux. If one of these files
 is damaged (not valid JSON anymore, for example after a bad manual edit),
 Easy CHD doesn't throw it away: it renames it to a backup such as
@@ -308,11 +308,13 @@ can accept agents.
   the **Desktop development with C++** workload.
 - `chdman` to actually convert anything (see the install sections above).
 
-### First time only: create the platform folders
+### The platform folders
 
-The repository doesn't contain the `windows/` and `linux/` folders yet (the
-C++ code that opens the app's window, which Flutter generates). Create them
-once with this script; it works on Linux and in Git Bash on Windows:
+The `windows/` and `linux/` folders (the C++ code that opens the app's
+window, which Flutter generates) are in the repository, so a fresh clone
+builds as is. If they are missing, or you want to generate them again with a
+newer Flutter (delete them first), use this script; it works on Linux and in
+Git Bash on Windows:
 
 ```sh
 bash tool/setup_platforms.sh
@@ -331,15 +333,16 @@ What it does:
 
 It's safe to run again: every step is skipped when it's already done. If a
 future Flutter version changes the generated files so that a change can't be
-applied, it stops with an error that names the file. Then commit the result:
+applied, it stops with an error that names the file. After generating them
+again, commit the result:
 
 ```sh
 git add windows linux .metadata pubspec.lock
-git commit -m "Add Windows and Linux platform folders"
+git commit -m "build: regenerate the Windows and Linux platform folders"
 ```
 
-The release workflow runs the same script, so a release works even before
-these folders are committed.
+The release workflow runs the same script, so a release still works if these
+folders are ever missing.
 
 ### First time only: add a test game
 
@@ -450,6 +453,7 @@ assets/icon/                   App icon: easy_chd.png (512 px), easy_chd_256.png
 assets/skills/                 Skills for Claude Code (one folder per skill, each with a SKILL.md)
 packaging/linux/               easy_chd.desktop, the menu entry inside the AppImage
 .github/workflows/             ci.yml (analyze + test), release.yml (builds + GitHub Release)
+docs/                          Architecture, agents (MCP) and skills, development
 test-games/                    Your own games for manual testing (git-ignored, you create it)
 ```
 
@@ -465,16 +469,29 @@ test-games/                    Your own games for manual testing (git-ignored, y
   `nice -n 10`; on Windows its process is lowered to `BELOW_NORMAL` right after
   it starts (`SetPriorityClass`, called through `dart:ffi`).
 - **One OS-specific file.** Everything that differs between Windows and Linux
-  (finding chdman, lowering the priority) lives in
-  `lib/core/platform_utils.dart`.
+  (finding chdman, lowering the priority, opening the file manager, finding
+  Claude Code's skills folder) lives in `lib/core/platform_utils.dart`.
 - **Simple state.** A single `ChangeNotifier` plus `ListenableBuilder`, no
   state-management framework.
 - **Linux builds on Ubuntu 22.04.** Binaries built on a newer system need a
   newer glibc and would not start on Ubuntu 22.04/24.04-based distros.
 
+## Documentation
+
+More in [`docs/`](docs/README.md):
+
+- [Architecture](docs/architecture.md): the layers, the controller, what
+  happens during a run, the files on disk, how the tests work.
+- [Agents (MCP) and skills](docs/agents.md): every tool an agent can use,
+  the safety rules, and how the skills for Claude Code are installed and
+  added.
+- [Development](docs/development.md): setup, running, tests and the
+  project's rules.
+
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run:
+Issues and pull requests are welcome; [docs/development.md](docs/development.md)
+explains how to work on the code. Before opening a PR, run:
 
 ```sh
 flutter analyze

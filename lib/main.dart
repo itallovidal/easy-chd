@@ -1,3 +1,7 @@
+// Easy CHD's entry point: creates the controller (the screen's state) and
+// the agent server, starts loading the settings, and opens the window.
+// How the pieces fit together: docs/architecture.md.
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -21,9 +25,11 @@ void main() {
   runApp(EasyChdApp(controller: controller, agentServer: agentServer));
 }
 
+/// The app: the theme (dark, teal) and the home page.
 class EasyChdApp extends StatelessWidget {
   const EasyChdApp({super.key, required this.controller, this.agentServer});
 
+  /// The screen's state, shared by the window and the agents.
   final ConversionController controller;
 
   /// Lets AI agents control the app (see lib/agent/). Null in tests.
