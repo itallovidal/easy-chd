@@ -439,6 +439,10 @@ class ConversionController extends ChangeNotifier {
   /// originals?" on screen.
   bool get isAwaitingConfirmation => _isAwaitingConfirmation;
 
+  /// The settings and history storage, or null when it could not be opened
+  /// (or before [init]). The agent server keeps its token there.
+  AppStorage? get storage => _storage;
+
   /// True from "Convert" until the run has fully ended, paused or not. The
   /// folder, chdman and the options cannot change meanwhile.
   bool get _runInProgress => _run != null;

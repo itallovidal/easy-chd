@@ -113,6 +113,38 @@ void main() {
       // A new, valid settings.json was written.
       expect(await storage.loadChdmanPath(), 'chdman');
     });
+
+    test('agent settings: nothing at first, then the saved token', () async {
+      final folder = await createTempFolder();
+      final storage = AppStorage(folder);
+
+      final empty = await storage.loadAgentSettings();
+      expect(empty.port, isNull);
+      expect(empty.token, isNull);
+
+      await storage.saveChdmanPath('chdman');
+      await storage.saveAgentToken('secret');
+
+      final saved = await storage.loadAgentSettings();
+      expect(saved.token, 'secret');
+      // The other settings are kept.
+      expect(await storage.loadChdmanPath(), 'chdman');
+    });
+
+    test('agent settings: a valid mcpPort is read, a bad one ignored',
+        () async {
+      final folder = await createTempFolder();
+      final settingsFile = File(p.join(folder.path, 'settings.json'));
+      final storage = AppStorage(folder);
+
+      await settingsFile.writeAsString('{"mcpPort": 50000, "mcpToken": "t"}');
+      expect((await storage.loadAgentSettings()).port, 50000);
+
+      await settingsFile.writeAsString('{"mcpPort": 70000, "mcpToken": ""}');
+      final bad = await storage.loadAgentSettings();
+      expect(bad.port, isNull);
+      expect(bad.token, isNull);
+    });
   });
 
   group('history', () {

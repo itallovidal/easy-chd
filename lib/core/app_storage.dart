@@ -1,5 +1,6 @@
 // Small JSON files in the app's support folder:
-// - settings.json: the chdman path the user picked by hand;
+// - settings.json: the chdman path the user picked by hand, and the port
+//   and token of the agent (MCP) server;
 // - history.json: every conversion run, newest last.
 //
 // These files hold the user's data, so they must never be lost by accident:
@@ -65,6 +66,31 @@ class AppStorage {
       // not know about (written by a newer version, say) are kept.
       final settings = await _readSettingsForWriting();
       settings['chdmanPath'] = path;
+      await _writeAtomically(_settingsFileName, _encoder.convert(settings));
+    });
+  }
+
+  /// The settings of the agent server (see lib/agent/agent_server.dart):
+  /// `mcpPort`, the port it listens on, and `mcpToken`, the secret agents
+  /// must send. Each is null when not saved yet (or not valid), or when
+  /// settings.json cannot be read or is damaged. Never throws.
+  Future<({int? port, String? token})> loadAgentSettings() async {
+    final settings = await _tryReadJson(_settingsFileName);
+    if (settings is! Map<String, dynamic>) return (port: null, token: null);
+    final port = settings['mcpPort'];
+    final token = settings['mcpToken'];
+    return (
+      port: port is int && port > 0 && port <= 65535 ? port : null,
+      token: token is String && token.isNotEmpty ? token : null,
+    );
+  }
+
+  /// Saves [token] as `mcpToken` in settings.json, keeping every other
+  /// setting. Throws like [saveChdmanPath].
+  Future<void> saveAgentToken(String token) {
+    return _serialized(() async {
+      final settings = await _readSettingsForWriting();
+      settings['mcpToken'] = token;
       await _writeAtomically(_settingsFileName, _encoder.convert(settings));
     });
   }
