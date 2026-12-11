@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_chd/agent/agent_server.dart';
+import 'package:easy_chd/agent/skill_installer.dart';
 import 'package:easy_chd/conversion_controller.dart';
 import 'package:easy_chd/core/app_storage.dart';
 import 'package:easy_chd/core/chdman.dart';
@@ -367,17 +368,112 @@ void main() {
       WidgetTester tester,
       AgentServerStatus status, {
       List<String>? newTokens,
+      SkillInstaller? skills,
     }) async {
-      _useWindowSize(tester, 1000, 800);
+      _useWindowSize(tester, 1000, 1000);
       await tester.pumpWidget(
         _app(
           AgentDialog(
             status: ValueNotifier(status),
             onNewToken: () => newTokens?.add('new'),
+            skills: skills,
           ),
         ),
       );
     }
+
+    /// Lets the dialog's real file access run until [finder] finds a widget.
+    Future<void> waitFor(WidgetTester tester, Finder finder) async {
+      for (var i = 0; i < 200 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(finder, findsOneWidget);
+    }
+
+    group('skills', () {
+      late Directory tempDir;
+      late SkillInstaller skills;
+
+      setUp(() async {
+        tempDir = await Directory.systemTemp.createTemp('easy_chd_dialog_');
+        skills = SkillInstaller(
+          folder: p.join(tempDir.path, 'skills'),
+          loadSkills: () async => [
+            BundledSkill(
+              'easy-chd-convert',
+              '<!-- ${SkillInstaller.marker} -->\n',
+            ),
+          ],
+        );
+      });
+
+      tearDown(() => tempDir.delete(recursive: true));
+
+      testWidgets('installs the skills with one click', (tester) async {
+        await showDialogFor(tester, running, skills: skills);
+        await waitFor(tester, find.textContaining('Not installed yet'));
+
+        await tester.tap(find.text('Install skills'));
+        await waitFor(tester, find.text('Skills installed'));
+
+        expect(
+          File(p.join(tempDir.path, 'skills', 'easy-chd-convert', 'SKILL.md'))
+              .existsSync(),
+          isTrue,
+        );
+        expect(find.textContaining('Installed in'), findsOneWidget);
+        // Nothing left to install: the button is off.
+        final button = tester.widget<ButtonStyleButton>(
+          find.ancestor(
+            of: find.text('Skills installed'),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is ButtonStyleButton,
+            ),
+          ),
+        );
+        expect(button.onPressed, isNull);
+      });
+
+      testWidgets('offers an update when the app has newer skills',
+          (tester) async {
+        final file = File(
+          p.join(tempDir.path, 'skills', 'easy-chd-convert', 'SKILL.md'),
+        );
+        await tester.runAsync(() async {
+          await file.parent.create(recursive: true);
+          await file.writeAsString('<!-- ${SkillInstaller.marker} --> old');
+        });
+
+        await showDialogFor(tester, running, skills: skills);
+
+        await waitFor(tester, find.text('Update skills'));
+        expect(find.textContaining('newer skills'), findsOneWidget);
+      });
+
+      testWidgets('leaves a skill made by someone else alone', (tester) async {
+        final file = File(
+          p.join(tempDir.path, 'skills', 'easy-chd-convert', 'SKILL.md'),
+        );
+        await tester.runAsync(() async {
+          await file.parent.create(recursive: true);
+          await file.writeAsString('my own skill');
+        });
+
+        await showDialogFor(tester, running, skills: skills);
+
+        await waitFor(tester, find.textContaining('Left alone'));
+        expect(find.textContaining('easy-chd-convert.'), findsOneWidget);
+      });
+
+      testWidgets('has no skills part without a skills folder',
+          (tester) async {
+        await showDialogFor(tester, running);
+        expect(find.text('Skills for Claude Code'), findsNothing);
+      });
+    });
 
     testWidgets('gives the Claude Code command and copies it', (tester) async {
       String? copied;

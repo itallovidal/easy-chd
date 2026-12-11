@@ -93,7 +93,8 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
   shows the new `.chd` files in your file manager.
 - **AI agents can drive the app** (MCP): Claude Code and other MCP clients
   can open a folder, convert, pause, cancel and read the results while you
-  watch. See [Control Easy CHD from an AI agent](#control-easy-chd-from-an-ai-agent-mcp).
+  watch. One click installs **skills** that teach Claude Code how. See
+  [Control Easy CHD from an AI agent](#control-easy-chd-from-an-ai-agent-mcp).
 - **History** window listing your past runs with their results (saved as
   JSON in the app's support folder).
 - Ignores Windows system folders (`$RECYCLE.BIN`, `System Volume Information`)
@@ -246,8 +247,32 @@ To connect [Claude Code](https://claude.com/claude-code):
      --header "Authorization: Bearer <your token>"
    ```
 
-3. In Claude Code, ask something like *"Use easy-chd to convert the games in
+3. Optional but handy: click **Install skills** in the same dialog (see
+   below).
+4. In Claude Code, ask something like *"Use easy-chd to convert the games in
    ~/Games/PS2"*. Easy CHD must be open.
+
+### Skills for Claude Code
+
+Skills are short instructions that teach Claude Code how to use Easy CHD
+well: the order of the steps, what to tell you while it waits, and the
+safety rules (for example, it never turns on **Delete originals** unless you
+asked). **Install skills** in the **Agents (MCP)** dialog copies them to
+Claude Code's skills folder, `~/.claude/skills/` (`%USERPROFILE%\.claude\skills\`
+on Windows, or `$CLAUDE_CONFIG_DIR/skills/` when that variable is set).
+
+| Skill | Use it to | Example |
+|---|---|---|
+| `/easy-chd-convert` | Open a folder or a game, convert it, follow the run and sum it up | *"Convert the games in D:\PS2 with Easy CHD"* |
+| `/easy-chd-monitor` | See how a run is going; pause, resume or cancel it | *"How is the conversion going?"* |
+| `/easy-chd-history` | Report on past runs: games converted, space saved, failures and why | *"How much space has Easy CHD saved me?"* |
+| `/easy-chd-troubleshoot` | Find out why Claude Code cannot reach Easy CHD, or why a game won't convert | *"Claude can't connect to Easy CHD"* |
+
+Type the command, or just ask: Claude Code picks the right skill on its own.
+Each skill only lets Claude use Easy CHD's own tools without asking. When a
+new version of Easy CHD comes with newer skills, the dialog offers
+**Update skills**. A skill with the same name that you wrote yourself is
+never replaced. The skills live in [`assets/skills/`](assets/skills/).
 
 The tools: `get_status`, `list_games`, `open_folder`, `open_game`,
 `set_options`, `start_conversion`, `wait_for_run`, `pause`, `resume`,
@@ -405,6 +430,7 @@ lib/
   agent/                       Lets AI agents control the app over MCP
     agent_tools.dart           What an agent can do, on the same controller as the window
     agent_server.dart          The MCP server (Streamable HTTP on 127.0.0.1, token)
+    skill_installer.dart       Installs the skills for Claude Code (assets/skills/)
   core/                        All the logic, without any UI (unit-tested)
     models.dart                Shared data types (Game, ConversionResult, ...)
     game_scanner.dart          Finds .iso / .cue files recursively
@@ -414,13 +440,14 @@ lib/
     converter.dart             Converts one game: fix .cue → create → verify
     app_storage.dart           settings.json (chdman path, agent token) and history.json
     format.dart                Human-friendly sizes, durations, percentages
-    platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority, file manager)
+    platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority, file manager, skills folder)
   ui/                          Widgets
 test/                          Unit tests
 tool/
   setup_platforms.sh           Creates windows/ and linux/ and applies Easy CHD's changes (title, icon)
   make_icon.py                 Draws the app icon into assets/icon/ (Python 3, no extra packages)
 assets/icon/                   App icon: easy_chd.png (512 px), easy_chd_256.png, app_icon.ico (Windows)
+assets/skills/                 Skills for Claude Code (one folder per skill, each with a SKILL.md)
 packaging/linux/               easy_chd.desktop, the menu entry inside the AppImage
 .github/workflows/             ci.yml (analyze + test), release.yml (builds + GitHub Release)
 test-games/                    Your own games for manual testing (git-ignored, you create it)

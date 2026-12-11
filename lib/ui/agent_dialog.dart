@@ -1,21 +1,30 @@
-// The "Agents (MCP)" dialog: says whether AI agents can connect, and gives
-// the command that adds Easy CHD to Claude Code, ready to copy.
+// The "Agents (MCP)" dialog: says whether AI agents can connect, gives the
+// command that adds Easy CHD to Claude Code, ready to copy, and installs the
+// skills that teach Claude Code how to use Easy CHD.
 
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../agent/agent_server.dart';
+import '../agent/skill_installer.dart';
 
-/// Shows the dialog for [server] until the user closes it.
-Future<void> showAgentDialog(BuildContext context, AgentServer server) {
+/// Shows the dialog for [server] until the user closes it. [skills] installs
+/// the skills (by default into this computer's Claude Code skills folder).
+Future<void> showAgentDialog(
+  BuildContext context,
+  AgentServer server, {
+  SkillInstaller? skills,
+}) {
   return showDialog<void>(
     context: context,
     builder: (context) => AgentDialog(
       status: server.status,
       onNewToken: () => unawaited(server.regenerateToken()),
+      skills: skills ?? SkillInstaller.forThisComputer(),
     ),
   );
 }
@@ -25,6 +34,7 @@ class AgentDialog extends StatefulWidget {
     super.key,
     required this.status,
     required this.onNewToken,
+    this.skills,
   });
 
   /// What the agent server is doing (see AgentServer.status).
@@ -32,6 +42,10 @@ class AgentDialog extends StatefulWidget {
 
   /// Makes a new token (see AgentServer.regenerateToken).
   final VoidCallback onNewToken;
+
+  /// Installs the skills for Claude Code. Null hides that part (no home
+  /// folder to install them in).
+  final SkillInstaller? skills;
 
   @override
   State<AgentDialog> createState() => _AgentDialogState();
@@ -41,6 +55,23 @@ class _AgentDialogState extends State<AgentDialog> {
   /// True for a moment after "Copy", so the button can say "Copied".
   bool _copied = false;
   Timer? _copiedTimer;
+
+  /// Where the skills stand; null while it is being checked.
+  SkillsCheck? _skillsCheck;
+
+  /// Why the skills could not be checked or installed, for the user.
+  String? _skillsError;
+
+  bool _installing = false;
+
+  /// True once "Install skills" has worked in this dialog.
+  bool _justInstalled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.skills != null) unawaited(_checkSkills());
+  }
 
   @override
   void dispose() {
@@ -129,8 +160,133 @@ class _AgentDialogState extends State<AgentDialog> {
             style: smallStyle,
           ),
         ],
+        if (widget.skills != null) ..._buildSkills(context, smallStyle),
       ],
     );
+  }
+
+  /// "Skills for Claude Code": what they are, where they stand, and the
+  /// button that installs (or updates) them.
+  List<Widget> _buildSkills(BuildContext context, TextStyle? smallStyle) {
+    final theme = Theme.of(context);
+    final check = _skillsCheck;
+    final error = _skillsError;
+
+    final String state;
+    if (error != null) {
+      state = error;
+    } else if (check == null) {
+      state = 'Checking…';
+    } else if (_justInstalled && check.allUpToDate) {
+      state = 'Installed in ${check.folder}. Claude Code uses them in new '
+          'sessions (and usually in open ones too).';
+    } else if (check.allUpToDate) {
+      state = 'Installed in ${check.folder}.';
+    } else if (check.canInstall && check.anyInstalled) {
+      state = 'This version of Easy CHD has newer skills.';
+    } else if (check.canInstall) {
+      state = 'Not installed yet. They go in ${check.folder}.';
+    } else {
+      state = '';
+    }
+    final notOurs = check?.notOurs ?? const [];
+
+    final (IconData icon, String label) = switch (check) {
+      _ when _installing => (Icons.hourglass_empty, 'Installing…'),
+      SkillsCheck(allUpToDate: true) => (Icons.check, 'Skills installed'),
+      SkillsCheck(anyInstalled: true) => (Icons.download, 'Update skills'),
+      _ => (Icons.download, 'Install skills'),
+    };
+    final canPress = !_installing && check != null && check.canInstall;
+
+    return [
+      const SizedBox(height: 24),
+      Text('Skills for Claude Code', style: theme.textTheme.titleSmall),
+      const SizedBox(height: 8),
+      const Text(
+        'Skills teach Claude Code how to use Easy CHD. Once they are '
+        'installed, just ask (for example "convert the games in my Games '
+        'folder"), or type /easy-chd-convert, /easy-chd-monitor, '
+        '/easy-chd-history or /easy-chd-troubleshoot.',
+      ),
+      if (state.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(
+          state,
+          style: error == null
+              ? smallStyle
+              : smallStyle?.copyWith(color: theme.colorScheme.error),
+        ),
+      ],
+      if (notOurs.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(
+          'Left alone, because a skill with the same name was not made by '
+          'Easy CHD: ${notOurs.join(', ')}.',
+          style: smallStyle,
+        ),
+      ],
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.tonalIcon(
+          onPressed: canPress ? () => unawaited(_installSkills()) : null,
+          icon: Icon(icon),
+          label: Text(label),
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _checkSkills() async {
+    final skills = widget.skills;
+    if (skills == null) return;
+    try {
+      final check = await skills.check();
+      if (!mounted) return;
+      setState(() {
+        _skillsCheck = check;
+        _skillsError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _skillsError = 'Could not read the skills folder: ${_describe(error)}';
+      });
+    }
+  }
+
+  Future<void> _installSkills() async {
+    final skills = widget.skills;
+    if (skills == null) return;
+    setState(() {
+      _installing = true;
+      _skillsError = null;
+    });
+    try {
+      final check = await skills.install();
+      if (!mounted) return;
+      setState(() {
+        _skillsCheck = check;
+        _justInstalled = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _skillsError = 'Could not install the skills: ${_describe(error)}';
+      });
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
+  }
+
+  /// A short, readable reason for [error].
+  static String _describe(Object error) {
+    if (error is FileSystemException) {
+      final reason = error.osError?.message ?? error.message;
+      return error.path == null ? reason : '$reason (${error.path})';
+    }
+    return '$error';
   }
 
   Future<void> _copy(String command) async {

@@ -112,6 +112,26 @@ Future<void> openInFileManager(String folder) async {
   await Process.start(program, [folder], mode: ProcessStartMode.detached);
 }
 
+/// The folder where Claude Code looks for the user's own skills (one
+/// subfolder per skill, each with a SKILL.md):
+/// - `$CLAUDE_CONFIG_DIR/skills` when that variable is set (it moves
+///   Claude Code's whole `.claude` folder);
+/// - otherwise `.claude/skills` in the home folder: `%USERPROFILE%` on
+///   Windows, `$HOME` elsewhere.
+///
+/// Returns null when there is no home folder. [environment] replaces
+/// `Platform.environment` in tests.
+String? claudeSkillsFolder({Map<String, String>? environment}) {
+  final env = environment ?? Platform.environment;
+  final configDir = env['CLAUDE_CONFIG_DIR']?.trim();
+  if (configDir != null && configDir.isNotEmpty) {
+    return p.join(configDir, 'skills');
+  }
+  final home = (Platform.isWindows ? env['USERPROFILE'] : env['HOME'])?.trim();
+  if (home == null || home.isEmpty) return null;
+  return p.join(home, '.claude', 'skills');
+}
+
 /// True when [path] is an existing file. Odd PATH entries (invalid
 /// characters, folders without permission) simply count as "not found".
 Future<bool> _isFile(String path) async {

@@ -34,3 +34,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # The skills for Claude Code that the "Agents (MCP)" dialog installs
+  # (lib/agent/skill_installer.dart). One line per skill folder.
+  assets:
+    - assets/skills/easy-chd-convert/
+    - assets/skills/easy-chd-monitor/
+    - assets/skills/easy-chd-history/
+    - assets/skills/easy-chd-troubleshoot/
