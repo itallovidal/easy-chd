@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'agent/agent_server.dart';
 import 'conversion_controller.dart';
 import 'ui/home_page.dart';
 
@@ -11,17 +12,22 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final controller = ConversionController();
+  final agentServer = AgentServer(controller);
   // Not awaited on purpose: the window opens right away and updates itself
-  // once the settings are loaded and chdman has been looked for.
-  unawaited(controller.init());
+  // once the settings are loaded and chdman has been looked for. The agent
+  // server starts after that: it keeps its token in the settings.
+  unawaited(controller.init().then((_) => agentServer.start()));
 
-  runApp(EasyChdApp(controller: controller));
+  runApp(EasyChdApp(controller: controller, agentServer: agentServer));
 }
 
 class EasyChdApp extends StatelessWidget {
-  const EasyChdApp({super.key, required this.controller});
+  const EasyChdApp({super.key, required this.controller, this.agentServer});
 
   final ConversionController controller;
+
+  /// Lets AI agents control the app (see lib/agent/). Null in tests.
+  final AgentServer? agentServer;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +41,7 @@ class EasyChdApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: HomePage(controller: controller),
+      home: HomePage(controller: controller, agentServer: agentServer),
     );
   }
 }

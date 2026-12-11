@@ -11,9 +11,11 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../agent/agent_server.dart';
 import '../conversion_controller.dart';
 import '../core/platform_utils.dart';
 import 'active_games_builder.dart';
+import 'agent_dialog.dart';
 import 'chdman_banner.dart';
 import 'confirm_dialogs.dart';
 import 'folder_drop_zone.dart';
@@ -44,10 +46,15 @@ class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     required this.controller,
+    this.agentServer,
     this.openFolder = openInFileManager,
   });
 
   final ConversionController controller;
+
+  /// The server that lets AI agents control the app, or null (tests). Shown
+  /// by the "Agents (MCP)" button and stopped when the app closes.
+  final AgentServer? agentServer;
 
   /// Shows a folder in the system's file manager ("Open folder" buttons).
   /// Tests pass a fake, so no real file manager is started.
@@ -87,9 +94,11 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  /// Stops chdman and waits until the converter has deleted its unfinished
-  /// .chd, then lets the app close.
+  /// Stops the agent server (no agent can start anything any more), stops
+  /// chdman and waits until the converter has deleted its unfinished .chd,
+  /// then lets the app close.
   Future<AppExitResponse> _handleExitRequest() async {
+    await widget.agentServer?.stop();
     await widget.controller.shutdown();
     return AppExitResponse.exit;
   }
@@ -100,6 +109,12 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('Easy CHD'),
         actions: [
+          if (widget.agentServer case final server?)
+            IconButton(
+              icon: const Icon(Icons.smart_toy_outlined),
+              tooltip: 'Agents (MCP)',
+              onPressed: () => unawaited(showAgentDialog(context, server)),
+            ),
           IconButton(
             icon: const Icon(Icons.history),
             tooltip: 'History',

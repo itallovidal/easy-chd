@@ -13,12 +13,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:easy_chd/agent/agent_server.dart';
 import 'package:easy_chd/conversion_controller.dart';
 import 'package:easy_chd/core/app_storage.dart';
 import 'package:easy_chd/core/chdman.dart';
 import 'package:easy_chd/core/converter.dart';
 import 'package:easy_chd/core/format.dart';
 import 'package:easy_chd/core/models.dart';
+import 'package:easy_chd/ui/agent_dialog.dart';
 import 'package:easy_chd/ui/chdman_banner.dart';
 import 'package:easy_chd/ui/confirm_dialogs.dart';
 import 'package:easy_chd/ui/folder_drop_zone.dart';
@@ -29,6 +31,7 @@ import 'package:easy_chd/ui/options_bar.dart';
 import 'package:easy_chd/ui/progress_panel.dart';
 import 'package:easy_chd/ui/results_table.dart';
 import 'package:easy_chd/ui/run_controls.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -349,6 +352,104 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('AgentDialog', () {
+    const running = AgentServerStatus(
+      state: AgentServerState.running,
+      url: 'http://127.0.0.1:47823/mcp',
+      token: 'secret-token',
+    );
+
+    /// Shows the dialog for [status]; "New token" adds to [newTokens].
+    Future<void> showDialogFor(
+      WidgetTester tester,
+      AgentServerStatus status, {
+      List<String>? newTokens,
+    }) async {
+      _useWindowSize(tester, 1000, 800);
+      await tester.pumpWidget(
+        _app(
+          AgentDialog(
+            status: ValueNotifier(status),
+            onNewToken: () => newTokens?.add('new'),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('gives the Claude Code command and copies it', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final newTokens = <String>[];
+      await showDialogFor(tester, running, newTokens: newTokens);
+
+      expect(
+        find.text('Ready for agents at http://127.0.0.1:47823/mcp'),
+        findsOneWidget,
+      );
+      final command = running.claudeCommand!;
+      expect(command, contains('Authorization: Bearer secret-token'));
+      expect(find.text(command), findsOneWidget);
+
+      await tester.tap(find.text('Copy command'));
+      await tester.pump();
+      expect(copied, command);
+      expect(find.text('Copied'), findsOneWidget);
+      // "Copied" goes back to "Copy command" after a moment.
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Copy command'), findsOneWidget);
+
+      await tester.tap(find.text('New token'));
+      expect(newTokens, ['new']);
+    });
+
+    testWidgets('says why agents cannot connect', (tester) async {
+      await showDialogFor(
+        tester,
+        const AgentServerStatus(
+          state: AgentServerState.failed,
+          token: 'secret-token',
+          error: 'Port 47823 is already in use.',
+        ),
+      );
+
+      expect(
+        find.textContaining('Port 47823 is already in use.'),
+        findsOneWidget,
+      );
+      expect(find.text('Copy command'), findsNothing);
+    });
+
+    testWidgets('the home page has no Agents button without a server', (
+      tester,
+    ) async {
+      final controller = ConversionController(
+        converterFactory: (_) => _RecordingConverter(),
+        probe: (_) async => null,
+        finder: ({savedPath}) async => null,
+        openStorage: () async => _MemoryStorage(),
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: HomePage(controller: controller)),
+      );
+
+      expect(find.byTooltip('Agents (MCP)'), findsNothing);
+      expect(find.byTooltip('History'), findsOneWidget);
     });
   });
 

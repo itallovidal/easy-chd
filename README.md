@@ -91,6 +91,9 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
 - **Results table** per game: original size, CHD size, space saved and time.
 - **Open folder** when a run ends (and a folder button on every result row)
   shows the new `.chd` files in your file manager.
+- **AI agents can drive the app** (MCP): Claude Code and other MCP clients
+  can open a folder, convert, pause, cancel and read the results while you
+  watch. See [Control Easy CHD from an AI agent](#control-easy-chd-from-an-ai-agent-mcp).
 - **History** window listing your past runs with their results (saved as
   JSON in the app's support folder).
 - Ignores Windows system folders (`$RECYCLE.BIN`, `System Volume Information`)
@@ -224,6 +227,46 @@ support folder. By default that's
 is damaged (not valid JSON anymore, for example after a bad manual edit),
 Easy CHD doesn't throw it away: it renames it to a backup such as
 `history.json.corrupt-20261210-153000` and starts a fresh one.
+
+## Control Easy CHD from an AI agent (MCP)
+
+While Easy CHD is open, AI agents can control it through the
+[Model Context Protocol](https://modelcontextprotocol.io/) (MCP): open a
+folder or a game, change the options, convert, pause, resume, cancel and
+read the results and the history. Everything an agent does shows up in the
+window, and a line at the top says what it did.
+
+To connect [Claude Code](https://claude.com/claude-code):
+
+1. Click the robot icon (**Agents (MCP)**) at the top right of Easy CHD.
+2. Click **Copy command** and run it once in a terminal. It looks like:
+
+   ```sh
+   claude mcp add --transport http easy-chd http://127.0.0.1:47823/mcp \
+     --header "Authorization: Bearer <your token>"
+   ```
+
+3. In Claude Code, ask something like *"Use easy-chd to convert the games in
+   ~/Games/PS2"*. Easy CHD must be open.
+
+The tools: `get_status`, `list_games`, `open_folder`, `open_game`,
+`set_options`, `start_conversion`, `wait_for_run`, `pause`, `resume`,
+`cancel`, `get_results` and `get_history`.
+
+How it is kept safe:
+
+- The server only listens on `127.0.0.1`, so other computers can't reach it,
+  and it refuses requests from web pages (it checks the `Host` and `Origin`
+  headers).
+- Every request needs the secret token from the command. It is created the
+  first time Easy CHD starts and saved as `mcpToken` in `settings.json`.
+  **New token** in the same dialog replaces it (then run the new command).
+- An agent can turn on **Delete originals after converting**, but the
+  conversion only starts after **you** confirm it in Easy CHD's window.
+
+The port is 47823. If another program uses it, set another one as `mcpPort`
+in `settings.json` and restart Easy CHD. Only one Easy CHD window at a time
+can accept agents.
 
 ## Build from source
 
@@ -359,6 +402,9 @@ Every push and pull request also runs **CI** (`.github/workflows/ci.yml`):
 lib/
   main.dart                    App entry point
   conversion_controller.dart   Screen state (ChangeNotifier): folder, games, progress, results
+  agent/                       Lets AI agents control the app over MCP
+    agent_tools.dart           What an agent can do, on the same controller as the window
+    agent_server.dart          The MCP server (Streamable HTTP on 127.0.0.1, token)
   core/                        All the logic, without any UI (unit-tested)
     models.dart                Shared data types (Game, ConversionResult, ...)
     game_scanner.dart          Finds .iso / .cue files recursively
@@ -366,7 +412,7 @@ lib/
     chdman.dart                Runs chdman (create, verify) and reports progress
     progress_parser.dart       Parses chdman's progress output
     converter.dart             Converts one game: fix .cue → create → verify
-    app_storage.dart           settings.json and history.json
+    app_storage.dart           settings.json (chdman path, agent token) and history.json
     format.dart                Human-friendly sizes, durations, percentages
     platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority, file manager)
   ui/                          Widgets
