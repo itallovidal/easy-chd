@@ -268,6 +268,36 @@ void main() {
     });
   });
 
+  group('ResultsTable "Open folder"', () {
+    testWidgets('opens the folder of a game', (tester) async {
+      _useWindowSize(tester, 1400, 600);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        _app(
+          ResultsTable(
+            results: const [_okResult],
+            totals: ResultTotals.of(const [_okResult]),
+            onOpenFolder: opened.add,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Open folder'));
+      expect(opened, ['/games']);
+    });
+
+    testWidgets('has no such buttons without a callback', (tester) async {
+      _useWindowSize(tester, 1400, 600);
+      await tester.pumpWidget(
+        _app(
+          ResultsTable(results: _results, totals: ResultTotals.of(_results)),
+        ),
+      );
+
+      expect(find.byTooltip('Open folder'), findsNothing);
+    });
+  });
+
   group('FolderDropZone', () {
     /// A drop zone that ignores what it is given.
     FolderDropZone zone({
@@ -914,4 +944,87 @@ void main() {
     });
   });
 
+  group('HomePage "Open folder"', () {
+    late Directory tempDir;
+    late String folder;
+    late ConversionController controller;
+
+    setUp(() async {
+      tempDir = Directory.systemTemp.createTempSync('easy_chd_open_folder_');
+      folder = _gamesFolder(tempDir, 'games', ['A.iso']);
+      controller = ConversionController(
+        converterFactory: (_) => _RecordingConverter(),
+        probe: (_) async => const ChdmanInfo(version: '0.289'),
+        finder: ({savedPath}) async => '/fake/chdman',
+        openStorage: () async => _MemoryStorage(),
+      );
+      // Real file access works in setUp (see "Delete originals?" above).
+      await controller.init();
+      await controller.openFolder(folder);
+    });
+
+    tearDown(() {
+      controller.dispose();
+      tempDir.deleteSync(recursive: true);
+    });
+
+    /// Shows the home page, which opens folders with [openFolder].
+    Future<void> showPage(
+      WidgetTester tester,
+      Future<void> Function(String folder) openFolder,
+    ) async {
+      _useWindowSize(tester, 1400, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(controller: controller, openFolder: openFolder),
+        ),
+      );
+    }
+
+    /// Presses "Convert", then ends the run.
+    Future<void> runOnce(WidgetTester tester) async {
+      await tester.tap(find.text('Convert 1 game'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controller.phase, AppPhase.converting);
+      expect(find.text('Open folder'), findsNothing);
+
+      // Ends the run without scanning the folder again (see above).
+      await controller.shutdown();
+      await tester.pump();
+      expect(controller.phase, AppPhase.finished);
+    }
+
+    testWidgets('is not offered before a run', (tester) async {
+      await showPage(tester, (_) async {});
+
+      expect(find.text('Open folder'), findsNothing);
+    });
+
+    testWidgets('opens the folder once the run has ended', (tester) async {
+      final opened = <String>[];
+      await showPage(tester, (path) async => opened.add(path));
+      await runOnce(tester);
+
+      await tester.tap(find.text('Open folder'));
+      // The results table has a button for the folder of each game, too.
+      await tester.tap(find.byTooltip('Open folder'));
+
+      expect(opened, [folder, folder]);
+    });
+
+    testWidgets('shows a message when the folder cannot be opened', (
+      tester,
+    ) async {
+      await showPage(
+        tester,
+        (_) async => throw const ProcessException('xdg-open', []),
+      );
+      await runOnce(tester);
+
+      await tester.tap(find.text('Open folder'));
+      await tester.pump();
+
+      expect(controller.message, startsWith('Could not open the folder'));
+    });
+  });
 }

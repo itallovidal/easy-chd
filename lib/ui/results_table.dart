@@ -1,6 +1,7 @@
 // One row per finished game, plus a bold totals row at the bottom.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/format.dart';
 import '../core/models.dart';
@@ -14,6 +15,7 @@ class ResultsTable extends StatefulWidget {
     required this.results,
     required this.totals,
     this.totalTime,
+    this.onOpenFolder,
   });
 
   final List<ConversionResult> results;
@@ -28,6 +30,10 @@ class ResultsTable extends StatefulWidget {
   /// same time (two games of 10 minutes side by side add up to 20 minutes,
   /// but the run took 10), so pass the run's real time whenever it is known.
   final Duration? totalTime;
+
+  /// Called with the folder of a game when its "Open folder" button is
+  /// pressed. When null (the history page), the table has no such buttons.
+  final ValueChanged<String>? onOpenFolder;
 
   @override
   State<ResultsTable> createState() => _ResultsTableState();
@@ -103,13 +109,17 @@ class _ResultsTableState extends State<ResultsTable> {
       headingRowHeight: 44,
       dataRowMinHeight: 36,
       dataRowMaxHeight: 44,
-      columns: const [
-        DataColumn(label: Text('Game')),
-        DataColumn(label: Text('Original'), numeric: true),
-        DataColumn(label: Text('CHD'), numeric: true),
-        DataColumn(label: Text('Saved'), numeric: true),
-        DataColumn(label: Text('Time'), numeric: true),
-        DataColumn(label: Text('Status')),
+      // The "Open folder" buttons come first: the table is often wider than
+      // its card, and a last column would be hidden on the right.
+      columns: [
+        if (widget.onOpenFolder != null)
+          const DataColumn(label: SizedBox.shrink()),
+        const DataColumn(label: Text('Game')),
+        const DataColumn(label: Text('Original'), numeric: true),
+        const DataColumn(label: Text('CHD'), numeric: true),
+        const DataColumn(label: Text('Saved'), numeric: true),
+        const DataColumn(label: Text('Time'), numeric: true),
+        const DataColumn(label: Text('Status')),
       ],
       rows: [
         for (final result in widget.results) _resultRow(result),
@@ -127,6 +137,15 @@ class _ResultsTableState extends State<ResultsTable> {
 
     return DataRow(
       cells: [
+        if (widget.onOpenFolder case final onOpenFolder?)
+          DataCell(
+            IconButton(
+              icon: const Icon(Icons.folder_open_outlined),
+              tooltip: 'Open folder',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => onOpenFolder(p.dirname(result.gamePath)),
+            ),
+          ),
         DataCell(_GameName(name: result.name)),
         DataCell(Text(formatBytes(result.originalBytes))),
         DataCell(Text(chdBytes == null ? _dash : formatBytes(chdBytes))),
@@ -148,6 +167,7 @@ class _ResultsTableState extends State<ResultsTable> {
         Theme.of(context).colorScheme.surfaceContainerHigh,
       ),
       cells: [
+        if (widget.onOpenFolder != null) const DataCell(SizedBox.shrink()),
         const DataCell(Text('Total', style: bold)),
         DataCell(Text(formatBytes(totals.originalBytes), style: bold)),
         DataCell(Text(formatBytes(totals.chdBytes), style: bold)),

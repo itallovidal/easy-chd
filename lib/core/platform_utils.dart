@@ -86,6 +86,32 @@ Future<Process> startLowPriority(String executable, List<String> args) async {
   return Process.start(executable, args);
 }
 
+/// Opens [folder] in the system's file manager (Explorer on Windows, the
+/// desktop's default file manager on Linux) and returns right away.
+///
+/// - Windows: `explorer.exe <folder>`. Its exit code is ignored: Explorer
+///   returns 1 even when it opened the folder.
+/// - Linux: `xdg-open <folder>`, which comes with every desktop.
+///
+/// Throws a [FileSystemException] when [folder] does not exist, or a
+/// [ProcessException] when the file manager could not be started.
+Future<void> openInFileManager(String folder) async {
+  if (!await Directory(folder).exists()) {
+    throw FileSystemException('The folder does not exist', folder);
+  }
+  final String program;
+  if (Platform.isWindows) {
+    program = 'explorer.exe';
+  } else if (Platform.isMacOS) {
+    program = 'open';
+  } else {
+    program = 'xdg-open';
+  }
+  // Detached: the file manager is not a child of Easy CHD, so it stays open
+  // when the app closes, and nobody waits for it to exit.
+  await Process.start(program, [folder], mode: ProcessStartMode.detached);
+}
+
 /// True when [path] is an existing file. Odd PATH entries (invalid
 /// characters, folders without permission) simply count as "not found".
 Future<bool> _isFile(String path) async {

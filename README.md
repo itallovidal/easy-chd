@@ -89,6 +89,8 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
 - Runs chdman at **low priority** (`BELOW_NORMAL` on Windows, `nice -n 10` on
   Linux), so your PC stays responsive while it works.
 - **Results table** per game: original size, CHD size, space saved and time.
+- **Open folder** when a run ends (and a folder button on every result row)
+  shows the new `.chd` files in your file manager.
 - **History** window listing your past runs with their results (saved as
   JSON in the app's support folder).
 - Ignores Windows system folders (`$RECYCLE.BIN`, `System Volume Information`)
@@ -211,7 +213,8 @@ Other distros usually have a `mame-tools` package too.
    chdman right away and deletes its unfinished files (finished games are
    kept).
 5. Check the **results**: status, sizes, space saved, time and notes (like an
-   auto-fixed `.cue`) for every game, plus totals. Earlier runs are in the
+   auto-fixed `.cue`) for every game, plus totals. **Open folder** shows the
+   new `.chd` files in your file manager. Earlier runs are in the
    **History** window.
 
 Settings (`settings.json`) and history (`history.json`) live in the app's
@@ -365,7 +368,7 @@ lib/
     converter.dart             Converts one game: fix .cue → create → verify
     app_storage.dart           settings.json and history.json
     format.dart                Human-friendly sizes, durations, percentages
-    platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority)
+    platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority, file manager)
   ui/                          Widgets
 test/                          Unit tests
 tool/

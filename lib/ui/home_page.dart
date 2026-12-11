@@ -41,9 +41,17 @@ const double _pagePadding = 16;
 const double _gap = 12;
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.controller});
+  const HomePage({
+    super.key,
+    required this.controller,
+    this.openFolder = openInFileManager,
+  });
 
   final ConversionController controller;
+
+  /// Shows a folder in the system's file manager ("Open folder" buttons).
+  /// Tests pass a fake, so no real file manager is started.
+  final Future<void> Function(String folder) openFolder;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -183,16 +191,30 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// "Convert", plus "Open folder" once a run has ended.
   Widget _buildConvertButton(ConversionController c) {
     final count = c.convertibleCount;
+    final folder = c.folder;
     return Align(
       alignment: Alignment.centerLeft,
-      child: FilledButton.icon(
-        onPressed: c.canStartConversion
-            ? () => unawaited(_startConversion())
-            : null,
-        icon: const Icon(Icons.play_arrow),
-        label: Text('Convert $count ${count == 1 ? 'game' : 'games'}'),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: c.canStartConversion
+                ? () => unawaited(_startConversion())
+                : null,
+            icon: const Icon(Icons.play_arrow),
+            label: Text('Convert $count ${count == 1 ? 'game' : 'games'}'),
+          ),
+          if (c.phase == AppPhase.finished && folder != null)
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_openFolder(folder)),
+              icon: const Icon(Icons.folder_open_outlined),
+              label: const Text('Open folder'),
+            ),
+        ],
       ),
     );
   }
@@ -263,6 +285,7 @@ class _HomePageState extends State<HomePage> {
       // run it can be a little behind the progress panel's "Elapsed"; the
       // page rebuilds when the run ends, so then it is the final time.
       totalTime: c.live.value.elapsed,
+      onOpenFolder: (folder) => unawaited(_openFolder(folder)),
     );
     if (sideBySide) {
       return Row(
@@ -347,6 +370,15 @@ class _HomePageState extends State<HomePage> {
     } finally {
       // `finally` runs however the dialog ended, even after an error.
       if (mounted) setState(() => _isDialogOpen = false);
+    }
+  }
+
+  /// Shows [folder] in the file manager; a failure becomes a message.
+  Future<void> _openFolder(String folder) async {
+    try {
+      await widget.openFolder(folder);
+    } catch (error) {
+      widget.controller.showMessage('Could not open the folder: $error');
     }
   }
 
