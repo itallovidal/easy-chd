@@ -267,6 +267,32 @@ git commit -m "Add Windows and Linux platform folders"
 The release workflow runs the same script, so a release works even before
 these folders are committed.
 
+### First time only: add a test game
+
+To try the app you need a real game to convert. Create a `test-games/` folder
+at the root of the repository and put at least one game in it: an `.iso`, or
+a `.cue` together with its `.bin` files. A subfolder per game is fine, since
+Easy CHD scans subfolders too:
+
+```text
+test-games/
+  My Game (USA)/
+    My Game (USA).iso
+  Another Game (Europe)/
+    Another Game (Europe).cue
+    Another Game (Europe).bin
+```
+
+`test-games/` is in `.gitignore`, so game images are never committed. Whenever
+you test a change, run the app and drop `test-games/` onto the window (or
+click the drop area and choose it).
+
+- Leave **Delete originals after converting** off while testing with your
+  games: it deletes the original `.iso` or `.cue`/`.bin` once the `.chd`
+  passes `chdman verify`.
+- A successful run leaves `My Game (USA).chd` next to the original, and the
+  next scan marks that game as skipped. Delete the `.chd` to convert it again.
+
 ### The app icon
 
 The icon is drawn by a small script that only needs Python 3 (no extra
@@ -345,6 +371,7 @@ tool/
 assets/icon/                   App icon: easy_chd.png (512 px), easy_chd_256.png, app_icon.ico (Windows)
 packaging/linux/               easy_chd.desktop, the menu entry inside the AppImage
 .github/workflows/             ci.yml (analyze + test), release.yml (builds + GitHub Release)
+test-games/                    Your own games for manual testing (git-ignored, you create it)
 ```
 
 ## Design decisions
@@ -374,6 +401,9 @@ Issues and pull requests are welcome. Before opening a PR, run:
 flutter analyze
 flutter test
 ```
+
+and convert the games in your `test-games/` folder with the app (see
+[First time only: add a test game](#first-time-only-add-a-test-game)).
 
 Please test with real folder names containing spaces, accents and apostrophes
 (for example `Onimusha 2 - Samurai's Destiny`), since those are common in game
