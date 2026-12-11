@@ -10,10 +10,10 @@ RetroArch and many other emulators load directly, so your library takes up a
 lot less space and nothing is lost. Point Easy CHD at a folder, press
 **Convert**, and go do something else.
 
-> **Status: early development (v0.1, first MVP).** The core flow works end to
-> end in code (pick a folder → convert → results table), but there is no
-> released build yet and it has not been tested on Windows. Feedback and bug
-> reports are very welcome.
+> **Status: early development (v0.2).** The full flow works end to end in code
+> (pick a folder → convert → results, with pause, cancel and a history of
+> past runs), but it has had little testing on real machines so far,
+> especially on Windows. Feedback and bug reports are very welcome.
 
 ## Why
 
@@ -49,7 +49,9 @@ flowchart LR
 
 chdman always writes to `Game.chd.easychd-part` first. The file only gets its
 real name after `chdman verify` succeeds, so a conversion interrupted by a
-crash or a power cut can never be mistaken for a finished `.chd`.
+crash or a power cut can never be mistaken for a finished `.chd`. Only after
+that, and only if **Delete originals after converting** is on, are the
+original files deleted.
 
 The logic lives in `lib/core/` and knows nothing about the UI, so it is unit
 tested on its own. The screen (`lib/ui/`) only reads the state exposed by
@@ -70,24 +72,33 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
 - **Fixes broken `.cue` files**: when a `.cue` points to a `.bin` with the
   wrong name and the folder has exactly one `.bin`, the `.cue` is corrected
   automatically and the fix is recorded in the results.
+- **"Delete originals after converting"** (off by default): deletes the
+  `.iso`, or the `.cue` and its `.bin` files, but only after the new `.chd`
+  passed `chdman verify`. Easy CHD asks you to confirm first. With the option
+  off, your originals are never touched.
+- **"At once": 1 or 2 conversions** at the same time. With 2, chdman's
+  threads are split between them, so they share the CPU instead of fighting
+  over it.
+- **Pause / Resume**: Pause lets the game(s) being converted finish and
+  doesn't start the next one; Resume carries on with the rest.
+- **Cancel**: stops chdman, deletes its unfinished files and ends the run.
+  Games that already finished are kept.
+- **Elapsed time and estimated time left** while it works.
 - Runs chdman at **low priority** (`BELOW_NORMAL` on Windows, `nice -n 10` on
   Linux), so your PC stays responsive while it works.
 - **Results table** per game: original size, CHD size, space saved and time.
-- **History** of every run, saved as JSON in the app's support folder.
-- Your originals are kept: Easy CHD doesn't delete your `.iso` or `.bin`
-  files.
+- **History** window listing your past runs with their results (saved as
+  JSON in the app's support folder).
 - Ignores Windows system folders (`$RECYCLE.BIN`, `System Volume Information`)
   and macOS `._*` metadata files left on USB drives.
 
-## Roadmap (coming next)
+## Roadmap (ideas for later)
 
-- Option to **delete the originals** after a verified conversion (for a CUE,
-  this also deletes the `.bin` files it references).
-- Run **1 or 2 conversions at once**.
-- **Pause** and **Cancel**.
-- **Elapsed and remaining time**.
-- **History viewer** inside the app.
-- **AppImage** for Linux.
+- Remember the options (**At once**, **Delete originals after converting**)
+  between runs.
+- **GDI** support (Dreamcast games).
+- **Translations** of the app.
+- A **Windows installer**.
 
 ## Install and use on Windows
 
@@ -113,34 +124,38 @@ tested on its own. The screen (`lib/ui/`) only reads the state exposed by
 Works on x64 distros with glibc 2.35 or newer: Ubuntu 22.04+ and distros based
 on it (Zorin OS 17+, Linux Mint 21+), Debian 12+, Fedora and others.
 
-1. Download `easy-chd-<version>-linux-x64.tar.gz` from the
-   [Releases page](../../releases/latest) and extract it:
+The [Releases page](../../releases/latest) has two Linux downloads with the
+same app inside. Pick one, then install chdman.
+
+### Option 1: AppImage (a single file)
+
+1. Download `easy-chd-<version>-linux-x86_64.AppImage`.
+2. Make it executable and run it:
+
+   ```sh
+   chmod +x easy-chd-*-linux-x86_64.AppImage
+   ./easy-chd-*-linux-x86_64.AppImage
+   ```
+
+   Or, in your file manager: right-click the file → **Properties** →
+   **Permissions** → allow running it as a program, then double-click it.
+
+> **If the AppImage doesn't start:** AppImages use FUSE, which desktop distros
+> normally include. If yours is missing it, install it with
+> `sudo apt install fuse3`. Older AppImages needed `libfuse2` (`libfuse2t64`
+> on Ubuntu 24.04); this one doesn't. Without FUSE at all, you can still run
+> it with `./easy-chd-*-linux-x86_64.AppImage --appimage-extract-and-run`, or
+> use the tar.gz below.
+
+### Option 2: tar.gz (a folder)
+
+1. Download `easy-chd-<version>-linux-x64.tar.gz` and extract it:
 
    ```sh
    tar -xzf easy-chd-*-linux-x64.tar.gz
    ```
 
-2. Install chdman (it comes in the `mame-tools` package):
-
-   ```sh
-   sudo apt install mame-tools   # Debian, Ubuntu, Zorin OS, Linux Mint
-   ```
-
-   Other distros usually have a `mame-tools` package too.
-
-   > **ISO images need chdman 0.255 or newer** (that's when `createdvd` was
-   > added). Check yours with `chdman | head -1`. Ubuntu 24.04 and Debian 13
-   > ship a new enough version, but **Ubuntu 22.04 and distros based on it
-   > (Zorin OS 17, Linux Mint 21) ship 0.242**. There, add the MAME PPA first:
-   >
-   > ```sh
-   > sudo add-apt-repository ppa:c.falco/mame
-   > sudo apt update && sudo apt install mame-tools
-   > ```
-   >
-   > With an older chdman, Easy CHD shows a warning and still converts
-   > CUE/BIN games.
-3. Run the app:
+2. Run the app:
 
    ```sh
    cd easy-chd
@@ -148,6 +163,29 @@ on it (Zorin OS 17+, Linux Mint 21+), Debian 12+, Fedora and others.
    ```
 
 Keep the `lib/` and `data/` folders next to `easy_chd`; the app needs them.
+
+### Install chdman
+
+Both options need chdman (it comes in the `mame-tools` package):
+
+```sh
+sudo apt install mame-tools   # Debian, Ubuntu, Zorin OS, Linux Mint
+```
+
+Other distros usually have a `mame-tools` package too.
+
+> **ISO images need chdman 0.255 or newer** (that's when `createdvd` was
+> added). Check yours with `chdman | head -1`. Ubuntu 24.04 and Debian 13
+> ship a new enough version, but **Ubuntu 22.04 and distros based on it
+> (Zorin OS 17, Linux Mint 21) ship 0.242**. There, add the MAME PPA first:
+>
+> ```sh
+> sudo add-apt-repository ppa:c.falco/mame
+> sudo apt update && sudo apt install mame-tools
+> ```
+>
+> With an older chdman, Easy CHD shows a warning and still converts
+> CUE/BIN games.
 
 > **Folder dialog:** the folder picker uses your desktop's standard file
 > dialog through `xdg-desktop-portal`, which comes preinstalled on Ubuntu,
@@ -162,15 +200,24 @@ Keep the `lib/` and `data/` folders next to `easy_chd`; the app needs them.
 2. **Review the list**: every game found, with its size. Games that already
    have a `.chd` will be skipped, and games that can't be converted (for
    example a `.cue` whose `.bin` is missing) show the reason.
-3. Click **Convert**. Games are converted one at a time, with progress for
-   the current one.
-4. Check the **results**: status, sizes, space saved, time and notes (like an
-   auto-fixed `.cue`) for every game, plus totals.
+3. Choose the options: **At once** (1 or 2 games at the same time) and, if
+   you want, **Delete originals after converting**.
+4. Click **Convert**. You see the progress of each game being converted, the
+   elapsed time and an estimate of the time left. **Pause** lets the current
+   game(s) finish and then waits until you click **Resume**; **Cancel** stops
+   chdman right away and deletes its unfinished files (finished games are
+   kept).
+5. Check the **results**: status, sizes, space saved, time and notes (like an
+   auto-fixed `.cue`) for every game, plus totals. Earlier runs are in the
+   **History** window.
 
 Settings (`settings.json`) and history (`history.json`) live in the app's
 support folder. By default that's
 `%APPDATA%\io.github.easychd\easy_chd\` on Windows and
-`~/.local/share/io.github.easychd.easy_chd/` on Linux.
+`~/.local/share/io.github.easychd.easy_chd/` on Linux. If one of these files
+is damaged (not valid JSON anymore, for example after a bad manual edit),
+Easy CHD doesn't throw it away: it renames it to a backup such as
+`history.json.corrupt-20261210-153000` and starts a fresh one.
 
 ## Build from source
 
@@ -189,17 +236,47 @@ support folder. By default that's
 
 ### First time only: create the platform folders
 
-The repository doesn't contain the `windows/` and `linux/` folders yet. Create
-them once (this works on any OS) and commit them:
+The repository doesn't contain the `windows/` and `linux/` folders yet (the
+C++ code that opens the app's window, which Flutter generates). Create them
+once with this script; it works on Linux and in Git Bash on Windows:
 
 ```sh
-flutter create --platforms=windows,linux --project-name easy_chd --org io.github.easychd --empty .
-git add windows linux .metadata
+bash tool/setup_platforms.sh
+```
+
+What it does:
+
+1. Runs `flutter create` for the platform folders that are missing.
+   `flutter create` never overwrites existing files, and `--empty` stops it
+   from adding the template's sample widget test.
+2. Changes the window title from `easy_chd` to **Easy CHD** (Windows and
+   Linux), and the `.exe`'s description and product name (shown in its
+   **Properties** and in Task Manager).
+3. Copies the app icon, `assets/icon/app_icon.ico`, into
+   `windows/runner/resources/`.
+
+It's safe to run again: every step is skipped when it's already done. If a
+future Flutter version changes the generated files so that a change can't be
+applied, it stops with an error that names the file. Then commit the result:
+
+```sh
+git add windows linux .metadata pubspec.lock
 git commit -m "Add Windows and Linux platform folders"
 ```
 
-`flutter create` never overwrites existing files, and `--empty` stops it from
-adding the template's sample widget test.
+The release workflow runs the same script, so a release works even before
+these folders are committed.
+
+### The app icon
+
+The icon is drawn by a small script that only needs Python 3 (no extra
+packages). After changing it, regenerate the files in `assets/icon/` and copy
+the new `.ico` into `windows/`:
+
+```sh
+python3 -I tool/make_icon.py
+bash tool/setup_platforms.sh
+```
 
 ### Everyday commands
 
@@ -223,13 +300,20 @@ the GitHub Actions release workflow builds both for you.
 2. Create and push a tag that starts with `v`:
 
    ```sh
-   git tag v0.1.0 && git push origin v0.1.0
+   git tag v0.2.0 && git push origin v0.2.0
    ```
 
 3. The **Release** workflow (`.github/workflows/release.yml`) builds the app
-   on Windows and Linux and publishes a GitHub Release with
-   `easy-chd-v0.1.0-windows-x64.zip`, `easy-chd-v0.1.0-linux-x64.tar.gz` and
-   auto-generated release notes. Follow it in the **Actions** tab.
+   on Windows and Linux and publishes a GitHub Release with three files and
+   auto-generated release notes:
+   - `easy-chd-v0.2.0-windows-x64.zip`
+   - `easy-chd-v0.2.0-linux-x64.tar.gz`
+   - `easy-chd-v0.2.0-linux-x86_64.AppImage` (built with
+     [appimagetool](https://github.com/AppImage/appimagetool) from the same
+     files as the tar.gz, plus `packaging/linux/easy_chd.desktop` and the
+     icon)
+
+   Follow it in the **Actions** tab.
 
 The Linux build runs on Ubuntu 22.04 on purpose, so the binary also runs on
 older distros. The comments in `release.yml` explain why.
@@ -255,6 +339,11 @@ lib/
     platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority)
   ui/                          Widgets
 test/                          Unit tests
+tool/
+  setup_platforms.sh           Creates windows/ and linux/ and applies Easy CHD's changes (title, icon)
+  make_icon.py                 Draws the app icon into assets/icon/ (Python 3, no extra packages)
+assets/icon/                   App icon: easy_chd.png (512 px), easy_chd_256.png, app_icon.ico (Windows)
+packaging/linux/               easy_chd.desktop, the menu entry inside the AppImage
 .github/workflows/             ci.yml (analyze + test), release.yml (builds + GitHub Release)
 ```
 
