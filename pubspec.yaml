@@ -1,0 +1,32 @@
+name: easy_chd
+description: Convert a whole folder of ISO and BIN/CUE games to CHD using chdman.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.41.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Drag and drop of folders from the file manager (Explorer / Nautilus).
+  # Kept on 0.8.x: desktop_drop 0.9 needs cross_file ^0.4.0, while every
+  # file_picker 13.x still needs cross_file ^0.3.x, so they can't be
+  # installed together (checked 2026-12-10).
+  desktop_drop: ^0.8.4
+  # Native "choose folder" / "choose file" dialogs.
+  # 13.4.0 added pickDirectory(), used by the folder picker.
+  file_picker: ^13.4.0
+  # Cross-platform path handling (never hard-code / or \).
+  path: ^1.9.0
+  # Where to keep settings.json and history.json.
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
