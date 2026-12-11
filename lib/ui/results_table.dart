@@ -1,6 +1,6 @@
 // One row per finished game, plus a bold totals row at the bottom.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';

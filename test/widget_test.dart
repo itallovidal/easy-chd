@@ -12,7 +12,7 @@ import 'package:easy_chd/ui/chdman_banner.dart';
 import 'package:easy_chd/ui/game_list.dart';
 import 'package:easy_chd/ui/progress_panel.dart';
 import 'package:easy_chd/ui/results_table.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Puts [child] in the minimal app it needs (theme, text direction,

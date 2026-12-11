@@ -1,7 +1,7 @@
 // Progress of a conversion run: how many games are done, and what chdman is
 // doing with the current one.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';

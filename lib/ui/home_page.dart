@@ -6,10 +6,10 @@
 import 'dart:async';
 import 'dart:math';
 // AppExitResponse (the answer to "may the app close?") comes from dart:ui;
-// package:flutter/material.dart does not export it.
+// package:material_ui does not export it.
 import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../conversion_controller.dart';
 import '../core/platform_utils.dart';

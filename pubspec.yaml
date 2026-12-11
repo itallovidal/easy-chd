@@ -4,12 +4,15 @@ publish_to: none
 version: 0.1.0+1
 
 environment:
-  sdk: ^3.11.0
-  flutter: ">=3.41.0"
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  # Material Design widgets. Since Flutter 3.47 they live in this package;
+  # package:flutter/material.dart is deprecated.
+  material_ui: ^1.13.0
   # Drag and drop of folders from the file manager (Explorer / Nautilus).
   # Kept on 0.8.x: desktop_drop 0.9 needs cross_file ^0.4.0, while every
   # file_picker 13.x still needs cross_file ^0.3.x, so they can't be
