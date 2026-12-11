@@ -74,10 +74,15 @@ class _HomePageState extends State<HomePage> {
     _lifecycleListener = AppLifecycleListener(
       onExitRequested: _handleExitRequest,
     );
+    widget.controller.deleteConfirmer = _askDeleteOriginals;
   }
 
   @override
   void dispose() {
+    // Only if it is still ours (a newer page may have replaced it).
+    if (widget.controller.deleteConfirmer == _askDeleteOriginals) {
+      widget.controller.deleteConfirmer = null;
+    }
     _lifecycleListener.dispose();
     super.dispose();
   }
@@ -310,45 +315,28 @@ class _HomePageState extends State<HomePage> {
 
   // ---- Actions -----------------------------------------------------------
 
-  /// Starts the run. When "Delete originals after converting" is on, asks
-  /// first, with the number and total size of the games involved.
+  /// Starts the run (see ConversionController.requestStart). When "Delete
+  /// originals after converting" is on, the controller asks first through
+  /// [_askDeleteOriginals].
   Future<void> _startConversion() async {
-    final c = widget.controller;
-    if (c.deleteOriginals) {
-      // The user's "yes" only covers the folder (or game) and the games
-      // shown now, so they are remembered here and compared once the dialog
-      // is closed.
-      final source = c.sourcePath;
-      final games = c.games;
-      // Only these games are converted, so only their originals can be
-      // deleted (the others are skipped or fail right away).
-      final convertible = games.where((game) => game.canConvert);
-      final totalBytes =
-          convertible.fold<int>(0, (sum, game) => sum + game.sizeBytes);
-      final confirmed = await _confirm(
-        () => confirmDeleteOriginals(
-          context,
-          gameCount: convertible.length,
-          totalBytes: totalBytes,
-        ),
-      );
-      // `mounted` is false when the page was closed meanwhile.
-      if (!confirmed || !mounted) return;
+    await widget.controller.requestStart();
+  }
 
-      // Another folder was opened (or this one scanned again) while the
-      // dialog was open: the user did not agree to delete THOSE originals.
-      // `identical` asks "is it the very same list object?"; the controller
-      // makes a new list on every scan, so this catches any new scan.
-      if (c.sourcePath != source || !identical(c.games, games)) {
-        c.showMessage(
-          'The folder changed; please review it and press Convert again.',
-        );
-        return;
-      }
-    }
-    // Checked again: things may have changed while the dialog was open.
-    if (!c.canStartConversion) return;
-    await c.startConversion();
+  /// Shows "Delete originals?" for the controller (registered in
+  /// [initState]), for the Convert button and for agents alike.
+  Future<bool> _askDeleteOriginals({
+    required int gameCount,
+    required int totalBytes,
+  }) async {
+    // `mounted` is false when the page was closed meanwhile.
+    if (!mounted) return false;
+    return _confirm(
+      () => confirmDeleteOriginals(
+        context,
+        gameCount: gameCount,
+        totalBytes: totalBytes,
+      ),
+    );
   }
 
   /// Asks for confirmation, then cancels the run.

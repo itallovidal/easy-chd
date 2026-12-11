@@ -66,6 +66,31 @@ typedef ChdmanFinder = Future<String?> Function({String? savedPath});
 /// Opens the settings/history storage (see [AppStorage.open]).
 typedef StorageOpener = Future<AppStorage> Function();
 
+/// Asks the user whether the originals of [gameCount] games ([totalBytes] in
+/// all) may be deleted after converting them. True means yes.
+typedef DeleteConfirmer = Future<bool> Function({
+  required int gameCount,
+  required int totalBytes,
+});
+
+/// What [ConversionController.requestStart] did.
+enum StartOutcome {
+  /// The run started.
+  started,
+
+  /// Nothing to start: no chdman, no game to convert, a run already in
+  /// progress, another question already on screen, or the app is closing.
+  unavailable,
+
+  /// The user answered "no" to deleting the originals (or there is no
+  /// screen to ask on).
+  declined,
+
+  /// Another folder (or game) was opened, or the folder was scanned again,
+  /// while the question was on screen: the answer was about other games.
+  changedMeanwhile,
+}
+
 /// A game being converted right now, with chdman's latest progress for it.
 @immutable
 class ActiveJob {
@@ -306,6 +331,11 @@ class ConversionController extends ChangeNotifier {
   int _concurrency = 1;
   bool _isPausing = false;
   bool _isCancelling = false;
+  bool _isAwaitingConfirmation = false;
+
+  /// Shows the "Delete originals?" question. Set by the home page while it
+  /// is on screen; null when there is no screen to ask on.
+  DeleteConfirmer? deleteConfirmer;
 
   /// See [live]. A ValueNotifier only notifies the widgets that listen to
   /// it, not every listener of this controller.
@@ -401,8 +431,13 @@ class ConversionController extends ChangeNotifier {
   /// Whether the "Convert" button should be enabled.
   bool get canStartConversion =>
       (_phase == AppPhase.ready || _phase == AppPhase.finished) &&
+      !_isAwaitingConfirmation &&
       _chdmanPath != null &&
       convertibleCount > 0;
+
+  /// True while [requestStart] waits for the user to answer "Delete
+  /// originals?" on screen.
+  bool get isAwaitingConfirmation => _isAwaitingConfirmation;
 
   /// True from "Convert" until the run has fully ended, paused or not. The
   /// folder, chdman and the options cannot change meanwhile.
@@ -616,7 +651,66 @@ class ConversionController extends ChangeNotifier {
     _notify();
   }
 
-  /// Converts every game of [games], [concurrency] at a time.
+  /// Starts a run, like the "Convert" button, and returns as soon as it has
+  /// started (or why it did not).
+  ///
+  /// When "Delete originals after converting" is on, the user is asked first
+  /// through [deleteConfirmer], with the number and total size of the games
+  /// whose originals would be deleted. The run only starts after a "yes",
+  /// and only if the same folder (or game) and the same list of games are
+  /// still shown: the answer was about those. Used both by the home page and
+  /// by agents, so an agent can never delete originals without the user's
+  /// "yes" on screen.
+  Future<StartOutcome> requestStart() async {
+    if (_isShuttingDown || !canStartConversion) return StartOutcome.unavailable;
+
+    if (_deleteOriginals) {
+      final confirmer = deleteConfirmer;
+      if (confirmer == null) return StartOutcome.declined;
+
+      // Remembered here and compared once the question is answered.
+      final source = sourcePath;
+      final games = _games;
+      // Only these games are converted, so only their originals can be
+      // deleted (the others are skipped or fail right away).
+      final convertible = games.where((game) => game.canConvert);
+      final totalBytes =
+          convertible.fold<int>(0, (sum, game) => sum + game.sizeBytes);
+
+      _isAwaitingConfirmation = true;
+      _notify();
+      final bool confirmed;
+      try {
+        confirmed = await confirmer(
+          gameCount: convertible.length,
+          totalBytes: totalBytes,
+        );
+      } finally {
+        _isAwaitingConfirmation = false;
+        _notify();
+      }
+      if (!confirmed) return StartOutcome.declined;
+
+      // `identical` asks "is it the very same list object?"; a new list is
+      // made on every scan, so this catches any new scan.
+      if (sourcePath != source || !identical(_games, games)) {
+        _message =
+            'The folder changed; please review it and press Convert again.';
+        _notify();
+        return StartOutcome.changedMeanwhile;
+      }
+      // Checked again: things may have changed while the question was open.
+      if (_isShuttingDown || !canStartConversion) {
+        return StartOutcome.unavailable;
+      }
+    }
+
+    unawaited(startConversion());
+    return StartOutcome.started;
+  }
+
+  /// Converts every game of [games], [concurrency] at a time, without asking
+  /// anything (see [requestStart]).
   ///
   /// Returns when the run has ended ([AppPhase.finished]), including when it
   /// was paused and later resumed or cancelled. Does nothing once [shutdown]
