@@ -11,7 +11,7 @@ class GameList extends StatelessWidget {
     required this.games,
     required this.totalBytes,
     this.isScanning = false,
-    this.currentGamePath,
+    this.activeGamePaths = const <String>{},
   });
 
   final List<Game> games;
@@ -22,8 +22,9 @@ class GameList extends StatelessWidget {
   /// Shows a spinner instead of the list.
   final bool isScanning;
 
-  /// [Game.path] of the game being converted, highlighted in the list.
-  final String? currentGamePath;
+  /// [Game.path]s of the games being converted right now (none, one or
+  /// two), highlighted in the list.
+  final Set<String> activeGamePaths;
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +75,7 @@ class GameList extends StatelessWidget {
               final game = games[index];
               return _GameRow(
                 game: game,
-                isCurrent: game.path == currentGamePath,
+                isActive: activeGamePaths.contains(game.path),
               );
             },
           ),
@@ -96,17 +97,19 @@ class GameList extends StatelessWidget {
 }
 
 class _GameRow extends StatelessWidget {
-  const _GameRow({required this.game, required this.isCurrent});
+  const _GameRow({required this.game, required this.isActive});
 
   final Game game;
-  final bool isCurrent;
+
+  /// True while this game is being converted.
+  final bool isActive;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListTile(
       dense: true,
-      selected: isCurrent,
+      selected: isActive,
       leading: _KindBadge(kind: game.kind),
       title: Text(
         game.relativeName,

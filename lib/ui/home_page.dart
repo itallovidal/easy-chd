@@ -1,7 +1,7 @@
-// The app's only screen. It reads everything from ConversionController and
-// rebuilds whenever the controller calls notifyListeners(). Only the
-// progress panel also listens to chdman's progress, which changes several
-// times per second.
+// The app's main screen. It reads everything from ConversionController and
+// rebuilds whenever the controller calls notifyListeners(). The progress of
+// a run (which changes several times per second) has its own listenable,
+// ConversionController.live: only the progress panel rebuilds for it.
 
 import 'dart:async';
 import 'dart:math';
@@ -13,11 +13,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../conversion_controller.dart';
 import '../core/platform_utils.dart';
+import 'active_games_builder.dart';
 import 'chdman_banner.dart';
+import 'confirm_dialogs.dart';
 import 'folder_drop_zone.dart';
 import 'game_list.dart';
+import 'history.dart';
+import 'options_bar.dart';
 import 'progress_panel.dart';
 import 'results_table.dart';
+import 'run_controls.dart';
 
 /// From this width on, the game list and the results sit side by side.
 const double _minWidthForSideBySide = 1100;
@@ -73,7 +78,17 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Easy CHD')),
+      appBar: AppBar(
+        title: const Text('Easy CHD'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'History',
+            onPressed: _openHistory,
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: ListenableBuilder(
         listenable: widget.controller,
         builder: (context, _) => LayoutBuilder(
@@ -87,8 +102,11 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildBody({required bool sideBySide}) {
     final c = widget.controller;
-    final showResults =
-        c.phase == AppPhase.converting || c.phase == AppPhase.finished;
+    // A run is in progress or paused: the folder, chdman and the options
+    // cannot change until it ends.
+    final runActive =
+        c.phase == AppPhase.converting || c.phase == AppPhase.paused;
+    final showResults = runActive || c.phase == AppPhase.finished;
     final message = c.message;
     final folder = c.folder;
 
@@ -100,15 +118,16 @@ class _HomePageState extends State<HomePage> {
           chdmanPath: c.chdmanPath,
           info: c.chdmanInfo,
           installHint: chdmanInstallHint,
-          enabled: !c.isConverting,
+          enabled: !runActive,
           onChdmanChosen: (path) => unawaited(c.setChdmanPath(path)),
           onError: c.showMessage,
         ),
       if (message != null)
         _MessageLine(message: message, onClose: c.clearMessage),
       if (folder != null) ...[
-        _buildDropZone(c, folder),
-        _buildConvertButton(c),
+        _buildDropZone(c, folder, enabled: !runActive),
+        if (c.games.isNotEmpty) _buildOptions(c, enabled: !runActive),
+        if (runActive) _buildRunControls(c) else _buildConvertButton(c),
         if (showResults) _buildProgressPanel(c),
       ],
     ];
@@ -118,7 +137,7 @@ class _HomePageState extends State<HomePage> {
     if (folder == null) {
       return _PageLayout(
         topBlocks: topBlocks,
-        fill: _buildDropZone(c, null),
+        fill: _buildDropZone(c, null, enabled: !runActive),
         minFillHeight: _minDropZoneHeight,
       );
     }
@@ -130,45 +149,77 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildDropZone(ConversionController c, String? folder) {
+  Widget _buildDropZone(
+    ConversionController c,
+    String? folder, {
+    required bool enabled,
+  }) {
     return FolderDropZone(
       folder: folder,
-      enabled: !c.isConverting,
+      enabled: enabled,
       onFolderChosen: (path) => unawaited(c.openFolder(path)),
       onError: c.showMessage,
     );
   }
 
+  Widget _buildOptions(ConversionController c, {required bool enabled}) {
+    return OptionsBar(
+      deleteOriginals: c.deleteOriginals,
+      onDeleteOriginalsChanged: c.setDeleteOriginals,
+      concurrency: c.concurrency,
+      onConcurrencyChanged: c.setConcurrency,
+      threadsPerConversion: c.threadsPerConversion,
+      enabled: enabled,
+    );
+  }
+
   Widget _buildConvertButton(ConversionController c) {
     final count = c.convertibleCount;
-    final label = c.isConverting
-        ? 'Converting…'
-        : 'Convert $count ${count == 1 ? 'game' : 'games'}';
     return Align(
       alignment: Alignment.centerLeft,
       child: FilledButton.icon(
         onPressed: c.canStartConversion
-            ? () => unawaited(c.startConversion())
+            ? () => unawaited(_startConversion())
             : null,
         icon: const Icon(Icons.play_arrow),
-        label: Text(label),
+        label: Text('Convert $count ${count == 1 ? 'game' : 'games'}'),
       ),
     );
   }
 
-  /// The progress panel. It rebuilds on every chdman progress update, and
-  /// it is the only part of the page that does.
-  Widget _buildProgressPanel(ConversionController c) {
-    return ValueListenableBuilder(
-      valueListenable: c.progress,
-      builder: (context, progress, _) => ProgressPanel(
-        completed: c.results.length,
-        total: c.runTotal,
-        finished: c.phase == AppPhase.finished,
-        currentGameName: c.currentGame?.relativeName,
-        progress: progress,
-      ),
+  /// Pause (or Resume) and Cancel, shown instead of "Convert" during a run.
+  Widget _buildRunControls(ConversionController c) {
+    return RunControls(
+      // While pausing, the games being converted still finish; "Resume"
+      // then simply withdraws the pause request.
+      showResume: c.phase == AppPhase.paused || c.isPausing,
+      onPause: c.canPause ? c.pause : null,
+      onResume: c.canResume ? c.resume : null,
+      onCancel: c.canCancel ? () => unawaited(_cancelRun()) : null,
     );
+  }
+
+  /// The progress panel. It rebuilds on every update of
+  /// ConversionController.live, and it is the only part of the page that
+  /// does.
+  Widget _buildProgressPanel(ConversionController c) {
+    // Read here, not in the builder below: it only changes when the
+    // controller calls notifyListeners(), which rebuilds this whole page.
+    final status = _runStatus(c);
+    return ValueListenableBuilder<LiveProgress>(
+      valueListenable: c.live,
+      builder: (context, live, _) =>
+          ProgressPanel(status: status, progress: live),
+    );
+  }
+
+  /// What the run is doing, for the title of the progress panel.
+  static RunStatus _runStatus(ConversionController c) {
+    if (c.phase == AppPhase.finished) return RunStatus.finished;
+    if (c.isCancelling) return RunStatus.cancelling;
+    if (c.phase == AppPhase.paused) return RunStatus.paused;
+    if (c.isPausing) return RunStatus.pausing;
+    return RunStatus.converting;
   }
 
   /// The game list, plus the results table once a run has started (below
@@ -178,11 +229,17 @@ class _HomePageState extends State<HomePage> {
     required bool showResults,
     required bool sideBySide,
   }) {
-    final gameList = GameList(
-      games: c.games,
-      totalBytes: c.totalBytes,
-      isScanning: c.phase == AppPhase.scanning,
-      currentGamePath: c.currentGame?.path,
+    // The games being converted are highlighted. ActiveGamesBuilder only
+    // rebuilds the list when a game starts or ends, not on every progress
+    // update.
+    final gameList = ActiveGamesBuilder(
+      live: c.live,
+      builder: (context, activePaths) => GameList(
+        games: c.games,
+        totalBytes: c.totalBytes,
+        isScanning: c.phase == AppPhase.scanning,
+        activeGamePaths: activePaths,
+      ),
     );
     if (!showResults) return gameList;
 
@@ -205,6 +262,51 @@ class _HomePageState extends State<HomePage> {
         Expanded(child: gameList),
         Expanded(flex: 2, child: results),
       ],
+    );
+  }
+
+  // ---- Actions -----------------------------------------------------------
+
+  /// Starts the run. When "Delete originals after converting" is on, asks
+  /// first, with the number and total size of the games involved.
+  Future<void> _startConversion() async {
+    final c = widget.controller;
+    if (c.deleteOriginals) {
+      // Only these games are converted, so only their originals can be
+      // deleted (the others are skipped or fail right away).
+      final games = c.games.where((game) => game.canConvert);
+      final totalBytes =
+          games.fold<int>(0, (sum, game) => sum + game.sizeBytes);
+      final confirmed = await confirmDeleteOriginals(
+        context,
+        gameCount: games.length,
+        totalBytes: totalBytes,
+      );
+      if (!confirmed) return;
+    }
+    // Checked again: things may have changed while the dialog was open.
+    if (!c.canStartConversion) return;
+    await c.startConversion();
+  }
+
+  /// Asks for confirmation, then cancels the run.
+  Future<void> _cancelRun() async {
+    final c = widget.controller;
+    final confirmed = await confirmStopConverting(context);
+    // The run may have ended while the dialog was open.
+    if (!confirmed || !c.canCancel) return;
+    await c.cancel();
+  }
+
+  /// Opens the history page on top of this one.
+  void _openHistory() {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) =>
+              HistoryPage(loadHistory: widget.controller.loadHistory),
+        ),
+      ),
     );
   }
 }
