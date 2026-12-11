@@ -184,6 +184,30 @@ void main() {
     expect(second.status.value.error, contains('$port'));
   });
 
+  test('the skills for Claude Code only name tools that exist', () async {
+    final client = await connect(url, token, McpProtocol.legacy);
+    addTearDown(client.close);
+    final tools = {
+      for (final tool in (await client.listTools()).tools)
+        'mcp__easy-chd__${tool.name}',
+    };
+
+    final skills = Directory(p.join('assets', 'skills'))
+        .listSync()
+        .whereType<Directory>()
+        .toList();
+    expect(skills, isNotEmpty);
+    for (final skill in skills) {
+      final text = File(p.join(skill.path, 'SKILL.md')).readAsStringSync();
+      final named = RegExp(r'mcp__easy-chd__\w+')
+          .allMatches(text)
+          .map((match) => match.group(0)!)
+          .toSet();
+      expect(named, isNotEmpty, reason: skill.path);
+      expect(tools, containsAll(named), reason: skill.path);
+    }
+  });
+
   for (final protocol in [McpProtocol.legacy, McpProtocol.require2026]) {
     test('an MCP client (${protocol.name}) lists and calls the tools',
         () async {
