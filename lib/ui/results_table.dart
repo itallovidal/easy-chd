@@ -1,0 +1,212 @@
+// One row per finished game, plus a bold totals row at the bottom.
+
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/models.dart';
+
+/// Shown in cells that have no value (e.g. "Saved" for a failed game).
+const _dash = '—';
+
+class ResultsTable extends StatefulWidget {
+  const ResultsTable({super.key, required this.results, required this.totals});
+
+  final List<ConversionResult> results;
+
+  /// Totals of [results], for the last row.
+  final ResultTotals totals;
+
+  @override
+  State<ResultsTable> createState() => _ResultsTableState();
+}
+
+class _ResultsTableState extends State<ResultsTable> {
+  // The table can be taller AND wider than its area, so it has two scroll
+  // views. Explicit controllers let both scrollbars be dragged with the
+  // mouse.
+  final _vertical = ScrollController();
+  final _horizontal = ScrollController();
+
+  @override
+  void dispose() {
+    _vertical.dispose();
+    _horizontal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.results.isEmpty) {
+      return const Card.outlined(
+        margin: EdgeInsets.zero,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Results will appear here as each game finishes.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) => ScrollConfiguration(
+          // We add our own scrollbars below; this turns off the automatic
+          // desktop ones so they don't show up twice.
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: Scrollbar(
+            controller: _vertical,
+            child: SingleChildScrollView(
+              controller: _vertical,
+              child: Scrollbar(
+                controller: _horizontal,
+                child: SingleChildScrollView(
+                  controller: _horizontal,
+                  scrollDirection: Axis.horizontal,
+                  // At least as wide as the card, so a narrow table still
+                  // fills it instead of floating on the left.
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                    child: _buildTable(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTable(BuildContext context) {
+    return DataTable(
+      // A bit denser than the default (48 px rows): this is a desktop app
+      // and the table often shares the window with the game list.
+      headingRowHeight: 44,
+      dataRowMinHeight: 36,
+      dataRowMaxHeight: 44,
+      columns: const [
+        DataColumn(label: Text('Game')),
+        DataColumn(label: Text('Original'), numeric: true),
+        DataColumn(label: Text('CHD'), numeric: true),
+        DataColumn(label: Text('Saved'), numeric: true),
+        DataColumn(label: Text('Time'), numeric: true),
+        DataColumn(label: Text('Status')),
+      ],
+      rows: [
+        for (final result in widget.results) _resultRow(result),
+        _totalsRow(context, widget.totals),
+      ],
+    );
+  }
+
+  DataRow _resultRow(ConversionResult result) {
+    final chdBytes = result.chdBytes;
+    final saved = result.status == ResultStatus.ok
+        ? '${formatBytes(result.savedBytes)} '
+              '(${formatPercent(result.savedPercent)})'
+        : _dash;
+
+    return DataRow(
+      cells: [
+        DataCell(_GameName(name: result.name)),
+        DataCell(Text(formatBytes(result.originalBytes))),
+        DataCell(Text(chdBytes == null ? _dash : formatBytes(chdBytes))),
+        DataCell(Text(saved)),
+        DataCell(Text(formatDuration(result.elapsed))),
+        DataCell(_StatusCell(result: result)),
+      ],
+    );
+  }
+
+  DataRow _totalsRow(BuildContext context, ResultTotals totals) {
+    const bold = TextStyle(fontWeight: FontWeight.bold);
+    final summary =
+        '${totals.okCount} OK · ${totals.failedCount} failed · '
+        '${totals.skippedCount} skipped';
+
+    return DataRow(
+      color: WidgetStatePropertyAll(
+        Theme.of(context).colorScheme.surfaceContainerHigh,
+      ),
+      cells: [
+        const DataCell(Text('Total', style: bold)),
+        DataCell(Text(formatBytes(totals.originalBytes), style: bold)),
+        DataCell(Text(formatBytes(totals.chdBytes), style: bold)),
+        DataCell(
+          Text(
+            '${formatBytes(totals.savedBytes)} '
+            '(${formatPercent(totals.savedPercent)})',
+            style: bold,
+          ),
+        ),
+        DataCell(Text(formatDuration(totals.elapsed), style: bold)),
+        DataCell(Text(summary, style: bold)),
+      ],
+    );
+  }
+}
+
+/// The game name, shortened with "…" when very long (full name on hover).
+class _GameName extends StatelessWidget {
+  const _GameName({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Tooltip(
+        message: name,
+        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}
+
+/// "✅ OK", "❌ Failed" or "⏭️ Skipped". Hovering a failed or skipped status
+/// shows the reason; an extra info icon lists the notes, if any.
+class _StatusCell extends StatelessWidget {
+  const _StatusCell({required this.result});
+
+  final ConversionResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (result.status) {
+      ResultStatus.ok => '✅ OK',
+      ResultStatus.failed => '❌ Failed',
+      ResultStatus.skipped => '⏭️ Skipped',
+    };
+
+    Widget status = Text(label);
+    final reason = result.reason;
+    if (reason != null && result.status != ResultStatus.ok) {
+      status = Tooltip(message: reason, child: status);
+    }
+
+    if (result.notes.isEmpty) return status;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        status,
+        const SizedBox(width: 8),
+        Tooltip(
+          message: result.notes.join('\n'),
+          child: Icon(
+            Icons.info_outline,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}

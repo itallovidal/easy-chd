@@ -1,0 +1,327 @@
+// The app's only screen. It reads everything from ConversionController and
+// rebuilds whenever the controller calls notifyListeners(). Only the
+// progress panel also listens to chdman's progress, which changes several
+// times per second.
+
+import 'dart:async';
+import 'dart:math';
+// AppExitResponse (the answer to "may the app close?") comes from dart:ui;
+// package:flutter/material.dart does not export it.
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+
+import '../conversion_controller.dart';
+import '../core/platform_utils.dart';
+import 'chdman_banner.dart';
+import 'folder_drop_zone.dart';
+import 'game_list.dart';
+import 'progress_panel.dart';
+import 'results_table.dart';
+
+/// From this width on, the game list and the results sit side by side.
+const double _minWidthForSideBySide = 1100;
+
+/// The lists never get shorter than this (each): when the window is too
+/// small for that, the whole page scrolls instead.
+const double _minListHeight = 280;
+
+/// Same as [_minListHeight], for the big "drop a folder here" card.
+const double _minDropZoneHeight = 200;
+
+/// Space around the page.
+const double _pagePadding = 16;
+
+/// Space between the blocks of the page.
+const double _gap = 12;
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key, required this.controller});
+
+  final ConversionController controller;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  /// Gets asked by the system whether the app may close (for example when
+  /// the user closes the window).
+  late final AppLifecycleListener _lifecycleListener;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: _handleExitRequest,
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    super.dispose();
+  }
+
+  /// Stops chdman and waits until the converter has deleted its unfinished
+  /// .chd, then lets the app close.
+  Future<AppExitResponse> _handleExitRequest() async {
+    await widget.controller.shutdown();
+    return AppExitResponse.exit;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Easy CHD')),
+      body: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, constraints) => _buildBody(
+            sideBySide: constraints.maxWidth >= _minWidthForSideBySide,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody({required bool sideBySide}) {
+    final c = widget.controller;
+    final showResults =
+        c.phase == AppPhase.converting || c.phase == AppPhase.finished;
+    final message = c.message;
+    final folder = c.folder;
+
+    // The blocks at the top of the page, each at its natural height.
+    final topBlocks = <Widget>[
+      // Until init() finishes, a null chdmanPath only means "not known yet".
+      if (c.isInitialized)
+        ChdmanBanner(
+          chdmanPath: c.chdmanPath,
+          info: c.chdmanInfo,
+          installHint: chdmanInstallHint,
+          enabled: !c.isConverting,
+          onChdmanChosen: (path) => unawaited(c.setChdmanPath(path)),
+          onError: c.showMessage,
+        ),
+      if (message != null)
+        _MessageLine(message: message, onClose: c.clearMessage),
+      if (folder != null) ...[
+        _buildDropZone(c, folder),
+        _buildConvertButton(c),
+        if (showResults) _buildProgressPanel(c),
+      ],
+    ];
+
+    // The block that takes the rest of the height: the big drop zone before
+    // a folder is chosen, the lists after.
+    if (folder == null) {
+      return _PageLayout(
+        topBlocks: topBlocks,
+        fill: _buildDropZone(c, null),
+        minFillHeight: _minDropZoneHeight,
+      );
+    }
+    final stacked = showResults && !sideBySide;
+    return _PageLayout(
+      topBlocks: topBlocks,
+      fill: _buildLists(c, showResults: showResults, sideBySide: sideBySide),
+      minFillHeight: stacked ? _minListHeight * 2 + _gap : _minListHeight,
+    );
+  }
+
+  Widget _buildDropZone(ConversionController c, String? folder) {
+    return FolderDropZone(
+      folder: folder,
+      enabled: !c.isConverting,
+      onFolderChosen: (path) => unawaited(c.openFolder(path)),
+      onError: c.showMessage,
+    );
+  }
+
+  Widget _buildConvertButton(ConversionController c) {
+    final count = c.convertibleCount;
+    final label = c.isConverting
+        ? 'Converting…'
+        : 'Convert $count ${count == 1 ? 'game' : 'games'}';
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: FilledButton.icon(
+        onPressed: c.canStartConversion
+            ? () => unawaited(c.startConversion())
+            : null,
+        icon: const Icon(Icons.play_arrow),
+        label: Text(label),
+      ),
+    );
+  }
+
+  /// The progress panel. It rebuilds on every chdman progress update, and
+  /// it is the only part of the page that does.
+  Widget _buildProgressPanel(ConversionController c) {
+    return ValueListenableBuilder(
+      valueListenable: c.progress,
+      builder: (context, progress, _) => ProgressPanel(
+        completed: c.results.length,
+        total: c.runTotal,
+        finished: c.phase == AppPhase.finished,
+        currentGameName: c.currentGame?.relativeName,
+        progress: progress,
+      ),
+    );
+  }
+
+  /// The game list, plus the results table once a run has started (below
+  /// the list, or beside it on wide windows).
+  Widget _buildLists(
+    ConversionController c, {
+    required bool showResults,
+    required bool sideBySide,
+  }) {
+    final gameList = GameList(
+      games: c.games,
+      totalBytes: c.totalBytes,
+      isScanning: c.phase == AppPhase.scanning,
+      currentGamePath: c.currentGame?.path,
+    );
+    if (!showResults) return gameList;
+
+    final results = ResultsTable(results: c.results, totals: c.totals);
+    if (sideBySide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: _gap,
+        children: [
+          Expanded(flex: 2, child: gameList),
+          Expanded(flex: 3, child: results),
+        ],
+      );
+    }
+    // Stacked: the results get more room, they matter most during a run.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: _gap,
+      children: [
+        Expanded(child: gameList),
+        Expanded(flex: 2, child: results),
+      ],
+    );
+  }
+}
+
+/// Lays out the page: [topBlocks] one under the other, each at its natural
+/// height, and below them [fill], which gets all the height that is left.
+///
+/// When too little height is left (small window, long messages), [fill]
+/// keeps [minFillHeight] and the whole page scrolls instead, so nothing can
+/// overflow.
+class _PageLayout extends StatelessWidget {
+  const _PageLayout({
+    required this.topBlocks,
+    required this.fill,
+    required this.minFillHeight,
+  });
+
+  final List<Widget> topBlocks;
+  final Widget fill;
+  final double minFillHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    // A CustomScrollView is a scrolling page made of "slivers" (pieces of
+    // a scrolling area). Here there are two: the top blocks, then [fill].
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            _pagePadding,
+            _pagePadding,
+            _pagePadding,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final block in topBlocks) ...[
+                  block,
+                  const SizedBox(height: _gap),
+                ],
+              ],
+            ),
+          ),
+        ),
+        // SliverLayoutBuilder says how tall the window is
+        // (viewportMainAxisExtent) and how much of it the blocks above
+        // already use (precedingScrollExtent).
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            final remaining = constraints.viewportMainAxisExtent -
+                constraints.precedingScrollExtent -
+                _pagePadding;
+            // Rounded down, so a rounding error can never make the page
+            // scrollable by a fraction of a pixel.
+            final height = max(remaining, minFillHeight).floorToDouble();
+            return SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                _pagePadding,
+                0,
+                _pagePadding,
+                _pagePadding,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: SizedBox(height: height, child: fill),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// A dismissible line with the controller's message (errors, hints).
+/// Long messages are cut after three lines; hovering shows the full text.
+class _MessageLine extends StatelessWidget {
+  const _MessageLine({required this.message, required this.onClose});
+
+  final String message;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 4, top: 4, bottom: 4),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, color: scheme.onSecondaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Tooltip(
+                message: message,
+                child: Text(
+                  message,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: scheme.onSecondaryContainer),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close),
+              color: scheme.onSecondaryContainer,
+              onPressed: onClose,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
