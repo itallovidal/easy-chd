@@ -218,6 +218,10 @@ void main() {
       final results = tools.getResults();
       expect(results['results'], hasLength(2));
       expect(results['totals'], containsPair('ok', 2));
+      // Exact byte counts, so agents can add runs up (the fake halves sizes).
+      expect(results['totals'], containsPair('originalBytes', 4000));
+      expect(results['totals'], containsPair('chdBytes', 2000));
+      expect(results['totals'], containsPair('savedBytes', 2000));
     });
 
     test('wait_for_run gives up after its timeout', () async {

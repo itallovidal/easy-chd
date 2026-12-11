@@ -376,6 +376,9 @@ class AgentTools {
         'chdSize': result.chdBytes == null
             ? null
             : formatBytes(result.chdBytes!),
+        // Exact numbers too, so an agent can add up several runs.
+        'originalBytes': result.originalBytes,
+        'chdBytes': result.chdBytes,
         'savedPercent': result.status == ResultStatus.ok
             ? _round(result.savedPercent)
             : null,
@@ -391,6 +394,9 @@ class AgentTools {
         'originalSize': formatBytes(totals.originalBytes),
         'chdSize': formatBytes(totals.chdBytes),
         'savedPercent': _round(totals.savedPercent),
+        'originalBytes': totals.originalBytes,
+        'chdBytes': totals.chdBytes,
+        'savedBytes': totals.savedBytes,
         'seconds': time.inSeconds,
       };
 
