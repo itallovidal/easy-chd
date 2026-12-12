@@ -1,36 +1,38 @@
-# Agents (MCP) and skills
+# Agents (MCP)
 
-How AI agents control Easy CHD: the MCP server inside the app, every tool
-with its arguments and answers, how it is kept safe, and the skills for
-Claude Code. For using it, see the README section
-[Control Easy CHD from an AI agent](../README.md#control-easy-chd-from-an-ai-agent-mcp).
+While Easy CHD is open, AI agents such as [Claude Code](https://claude.com/claude-code)
+can control it through the [Model Context Protocol](https://modelcontextprotocol.io/)
+(MCP): open a folder or a game, change the options, convert, pause, resume,
+cancel, and read the results and the history. Everything an agent does
+shows up in the window, and the message line at the top says what it did.
 
-Code: [`lib/agent/`](../lib/agent/) and [`lib/ui/agent_dialog.dart`](../lib/ui/agent_dialog.dart).
+- [Connect Claude Code](#connect-claude-code)
+- [Safety](#safety)
+- [Port and token](#port-and-token)
+- [Connection problems](#connection-problems)
+- [Reference](#reference): how it is built, every tool and its answers
 
-## The pieces
+To teach Claude Code how to use Easy CHD well, also install the skills: see
+[skills.md](skills.md).
 
-| File | What it does |
-|---|---|
-| `agent_tools.dart` | `AgentTools`: what an agent can do, as plain Dart methods that return JSON-ready maps. No HTTP, no MCP: easy to test. |
-| `agent_server.dart` | `AgentServer`: the MCP server ([`mcp_dart`](https://pub.dev/packages/mcp_dart), Streamable HTTP). Publishes `AgentTools` as MCP tools, checks the token, keeps its status for the dialog. |
-| `skill_installer.dart` | `SkillInstaller`: copies the skills in `assets/skills/` to Claude Code's skills folder. |
-| `ui/agent_dialog.dart` | The **Agents (MCP)** dialog (robot icon): server status, the `claude mcp add` command, **New token**, **Install skills**. |
+## Connect Claude Code
 
-`AgentTools` works on the **same `ConversionController` as the window**.
-So whatever an agent does shows up on screen at once, and the agent sees
-whatever the user does. After each action an agent takes, the message line
-says so ("An agent started the conversion."), unless an error is showing.
+1. Open Easy CHD and click the robot icon (**Agents (MCP)**) at the top
+   right.
+2. Click **Copy command** and run it once in a terminal. It looks like:
 
-## Start, stop and settings
+   ```sh
+   claude mcp add --transport http easy-chd http://127.0.0.1:47823/mcp \
+     --header "Authorization: Bearer <your token>"
+   ```
 
-- `main.dart` starts the server after `controller.init()` (it needs the
-  settings storage). It never blocks the window.
-- It listens on `http://127.0.0.1:47823/mcp`. `"mcpPort": <number>` in
-  `settings.json` changes the port; tests use port 0 (any free port).
-- If the port is taken (usually a second Easy CHD window), the status is
-  `failed` and the dialog says why. The rest of the app works normally.
-- `HomePage` stops the server first when the app closes, so no agent can
-  start anything while chdman is being stopped.
+3. Optional but handy: click **Install skills** in the same dialog (see
+   [skills.md](skills.md)).
+4. In Claude Code, ask something like *"Use easy-chd to convert the games in
+   ~/Games/PS2"*. Easy CHD must be open.
+
+The command contains a secret token: whoever has it can control Easy CHD on
+your computer, so don't share it.
 
 ## Safety
 
@@ -53,7 +55,65 @@ says so ("An agent started the conversion."), unless an error is showing.
 6. While a run is going (or the question is on screen), agents cannot open
    another folder or change the options, just like the user.
 
-## The tools
+## Port and token
+
+- The server listens on `http://127.0.0.1:47823/mcp`. If another program
+  uses that port, set another one as `"mcpPort": <number>` in
+  `settings.json` (see [where it is](usage.md#where-your-settings-and-history-are-kept)),
+  restart Easy CHD and add the server to Claude Code again with the new
+  command from the dialog.
+- Only one Easy CHD window at a time can accept agents.
+- **New token** in the dialog makes a new token and saves it. The old
+  command stops working: run `claude mcp remove easy-chd`, then the new
+  command.
+
+## Connection problems
+
+The dialog says whether agents can connect, and why not.
+
+- **"Port … is already in use"**: another Easy CHD window is open (close
+  it), or another program uses the port (change it, see above).
+- **Claude Code says easy-chd failed, or gets 403**: the token changed.
+  Remove the server and add it again with the command from the dialog.
+- **The tools don't show up in Claude Code**: Easy CHD must be open when
+  the Claude Code session starts; otherwise run `/mcp` in Claude Code to
+  reconnect.
+- **`000` from the [`curl` check](#trying-it-by-hand)**: Easy CHD is not
+  running, or it uses another port.
+
+The `/easy-chd-troubleshoot` skill goes through all of this for you.
+
+## Reference
+
+For developers and the curious. Code: [`lib/agent/`](../lib/agent/) and
+[`lib/ui/agent_dialog.dart`](../lib/ui/agent_dialog.dart).
+
+### The pieces
+
+| File | What it does |
+|---|---|
+| `agent_tools.dart` | `AgentTools`: what an agent can do, as plain Dart methods that return JSON-ready maps. No HTTP, no MCP: easy to test. |
+| `agent_server.dart` | `AgentServer`: the MCP server ([`mcp_dart`](https://pub.dev/packages/mcp_dart), Streamable HTTP). Publishes `AgentTools` as MCP tools, checks the token, keeps its status for the dialog. |
+| `skill_installer.dart` | `SkillInstaller`: copies the skills in `assets/skills/` to Claude Code's skills folder. |
+| `ui/agent_dialog.dart` | The **Agents (MCP)** dialog (robot icon): server status, the `claude mcp add` command, **New token**, **Install skills**. |
+
+`AgentTools` works on the **same `ConversionController` as the window**.
+So whatever an agent does shows up on screen at once, and the agent sees
+whatever the user does. After each action an agent takes, the message line
+says so ("An agent started the conversion."), unless an error is showing.
+
+### Start and stop
+
+- `main.dart` starts the server after `controller.init()` (it needs the
+  settings storage). It never blocks the window.
+- It listens on `http://127.0.0.1:47823/mcp`. `"mcpPort": <number>` in
+  `settings.json` changes the port; tests use port 0 (any free port).
+- If the port is taken (usually a second Easy CHD window), the status is
+  `failed` and the dialog says why. The rest of the app works normally.
+- `HomePage` stops the server first when the app closes, so no agent can
+  start anything while chdman is being stopped.
+
+### The tools
 
 Every answer is JSON text. Errors come back as an MCP error result
 (`isError: true`) whose text says what went wrong and usually what to do.
@@ -72,7 +132,7 @@ Every answer is JSON text. Errors come back as an MCP error result
 | `get_results` | – | yes | Results of the current or last run, with totals. |
 | `get_history` | `limit` (1–50, default 10) | yes | Past runs, newest first. |
 
-### `get_status`
+#### `get_status`
 
 ```jsonc
 {
@@ -94,14 +154,14 @@ Every answer is JSON text. Errors come back as an MCP error result
 }
 ```
 
-### Games (`list_games`, `open_folder`, `open_game`)
+#### Games (`list_games`, `open_folder`, `open_game`)
 
 Each game has `name` (relative to the folder), `path`, `kind` (`iso` or
 `cue`), `size` / `sizeBytes`, `status` (`will_convert`, `already_converted`,
 `cannot_convert`), `problem` (why it cannot be converted), `cueFix` (the fix
 the `.cue` will get) and `chdPath`.
 
-### `start_conversion`
+#### `start_conversion`
 
 - `{"result": "started", "status": {...}}`
 - `{"result": "awaiting_confirmation", "note": ...}` when "delete
@@ -113,7 +173,7 @@ the `.cue` will get) and `chdPath`.
 - Errors: chdman not found, a run already going, nothing to convert, a
   question already waiting.
 
-### Results (`get_results`, `get_history`)
+#### Results (`get_results`, `get_history`)
 
 Each result: `name`, `path`, `status` (`ok`, `failed`, `skipped`),
 `originalSize` / `originalBytes`, `chdSize` / `chdBytes`, `savedPercent`,
@@ -125,59 +185,6 @@ Totals: `ok`, `failed`, `skipped`, `originalSize` / `originalBytes`,
 `savedBytes` only count games converted with success. History runs also
 have `startedAt` (ISO 8601) and `folder`.
 
-## Skills for Claude Code
-
-The skills are Markdown files in [`assets/skills/`](../assets/skills/), one
-folder per skill, each with a `SKILL.md`:
-
-| Skill | Purpose | Tools it may use without asking |
-|---|---|---|
-| `easy-chd-convert` | Open, convert, follow, sum up | status, games, open, options, start, wait, results |
-| `easy-chd-monitor` | Progress, pause, resume, cancel (asks first) | status, wait, results, pause, resume |
-| `easy-chd-history` | Report on past runs | history, results, status |
-| `easy-chd-troubleshoot` | Connection and chdman problems | status, games |
-
-`cancel` is never allowed without asking: Claude Code asks the user first.
-
-### How installing works
-
-`SkillInstaller` copies each `SKILL.md` to
-`<skills folder>/<name>/SKILL.md`, where the skills folder is
-`claudeSkillsFolder()` (in `platform_utils.dart`):
-`$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills`
-(`%USERPROFILE%\.claude\skills` on Windows).
-
-- Every installed file contains `Installed by Easy CHD` (in an HTML
-  comment). A `SKILL.md` without it belongs to the user and is **never
-  replaced**: the dialog lists it as "left alone".
-- The state of each skill is `missing`, `outdated` (installed by an older
-  Easy CHD), `upToDate` or `notOurs`; the button says **Install skills**,
-  **Update skills** or **Skills installed** (disabled).
-- Files are written to `SKILL.md.easychd-part` and then renamed, so Claude
-  Code never reads half a file. Only `SKILL.md` files are written; nothing
-  else in the folder is touched.
-
-### Adding or changing a skill
-
-1. Create `assets/skills/<name>/SKILL.md` (lowercase, hyphens, starting with
-   `easy-chd-`). Start it with the frontmatter (`name` equal to the folder,
-   a `description` that says *when* to use it, `allowed-tools` listing only
-   `mcp__easy-chd__…` tools) and put the marker comment right after it:
-
-   ```markdown
-   <!-- Installed by Easy CHD ("Agents (MCP)" → "Install skills"). Installing again replaces this file. -->
-   ```
-
-2. Add the name to `bundledSkillNames` in `skill_installer.dart` and the
-   folder to the `assets:` list in `pubspec.yaml`.
-3. Run `flutter test`: `skill_installer_test.dart` checks that the folders,
-   the list and `pubspec.yaml` agree and that every `SKILL.md` is well
-   formed; `agent_server_test.dart` checks that every
-   `mcp__easy-chd__…` tool a skill names really exists.
-
-Changing the text of a skill is enough to make the dialog offer **Update
-skills** to everyone who installed the old one.
-
 ### Adding a tool
 
 1. Add the method to `AgentTools` (and test it in `agent_tools_test.dart`
@@ -188,7 +195,7 @@ skills** to everyone who installed the old one.
 3. Add it to the list in `agent_server_test.dart`, to the table above and,
    if a skill should use it, to that skill.
 
-## Trying it by hand
+### Trying it by hand
 
 With the app running, these `curl` calls need no token and change nothing:
 
