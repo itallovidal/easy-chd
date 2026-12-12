@@ -1,9 +1,18 @@
 # Architecture
 
 How Easy CHD is put together: the layers, who talks to whom, and what
-happens during a run. For *what* the app does, see the
-[README](../README.md); for working on the code, see
+happens during a run. For *what* the app does with each game, see
+[how-it-works.md](how-it-works.md); for working on the code, see
 [development.md](development.md).
+
+- [The layers](#the-layers)
+- [Where things are](#where-things-are)
+- [Start and exit](#start-and-exit)
+- [Opening a folder or a game](#opening-a-folder-or-a-game)
+- [A run](#a-run)
+- [Files on disk](#files-on-disk)
+- [Design decisions in the code](#design-decisions-in-the-code)
+- [Testing](#testing)
 
 ## The layers
 
@@ -59,6 +68,39 @@ flowchart TB
 - **`platform_utils.dart`** is the only file that checks
   `Platform.isWindows` / `isLinux`: finding chdman, lowering its priority,
   opening the file manager, finding the Claude Code skills folder.
+
+## Where things are
+
+```text
+lib/
+  main.dart                    App entry point
+  conversion_controller.dart   Screen state (ChangeNotifier): folder, games, progress, results
+  agent/                       Lets AI agents control the app over MCP
+    agent_tools.dart           What an agent can do, on the same controller as the window
+    agent_server.dart          The MCP server (Streamable HTTP on 127.0.0.1, token)
+    skill_installer.dart       Installs the skills for Claude Code (assets/skills/)
+  core/                        All the logic, without any UI (unit-tested)
+    models.dart                Shared data types (Game, ConversionResult, ...)
+    game_scanner.dart          Finds .iso / .cue files recursively
+    cue_sheet.dart             Reads, checks and fixes .cue sheets
+    chdman.dart                Runs chdman (create, verify) and reports progress
+    progress_parser.dart       Parses chdman's progress output
+    converter.dart             Converts one game: fix .cue → create → verify
+    app_storage.dart           settings.json (chdman path, agent token) and history.json
+    format.dart                Human-friendly sizes, durations, percentages
+    platform_utils.dart        The ONLY OS-specific file (finding chdman, low priority, file manager, skills folder)
+  ui/                          Widgets
+test/                          Unit tests
+tool/
+  setup_platforms.sh           Creates windows/ and linux/ and applies Easy CHD's changes (title, icon)
+  make_icon.py                 Draws the app icon into assets/icon/ (Python 3, no extra packages)
+assets/icon/                   App icon: easy_chd.png (512 px), easy_chd_256.png, app_icon.ico (Windows)
+assets/skills/                 Skills for Claude Code (one folder per skill, each with a SKILL.md)
+packaging/linux/               easy_chd.desktop, the menu entry inside the AppImage
+.github/workflows/             ci.yml (analyze + test), release.yml (builds + GitHub Release)
+docs/                          The documentation, one page per topic
+test-games/                    Your own games for manual testing (git-ignored, you create it)
+```
 
 ## Start and exit
 
@@ -119,7 +161,7 @@ stateDiagram-v2
 - **One game** is converted by `Converter.convert`: fix the `.cue` if
   needed → `chdman createdvd/createcd` into `Game.chd.easychd-part` →
   `chdman verify` → rename to `Game.chd` → delete the originals only if
-  asked. See the diagram in the README ("How it works").
+  asked. See the diagram in [how-it-works.md](how-it-works.md).
 - **Progress.** Every chdman progress line updates `live`; a 1-second timer
   keeps the elapsed and remaining times moving. The overall fraction is
   weighted by game size; the estimate waits 15 s before it says anything.
@@ -140,6 +182,26 @@ on Linux, `%APPDATA%\io.github.easychd\Easy CHD\` on Windows):
 `AppStorage` never loses these files: writes are atomic and one at a time,
 a file that cannot be read is never written over, and a damaged file is
 renamed to `<name>.corrupt-<date>` before a new one is started.
+
+## Design decisions in the code
+
+- **One OS-specific file.** Everything that differs between Windows and
+  Linux (finding chdman, lowering its priority, opening the file manager,
+  finding Claude Code's skills folder) lives in
+  `lib/core/platform_utils.dart`. No other file checks `Platform.isWindows`
+  or `isLinux`.
+- **Low priority, two ways.** On Linux chdman runs through `nice -n 10`; on
+  Windows its process is lowered to `BELOW_NORMAL` right after it starts
+  (`SetPriorityClass`, called through `dart:ffi`).
+- **Simple state.** A single `ChangeNotifier` plus `ListenableBuilder`, no
+  state-management framework. The fast-changing progress has its own
+  `ValueListenable` so the rest of the screen doesn't rebuild for it.
+- **Agents use the same controller.** The MCP tools call the methods the
+  buttons call, with the same checks, so an agent can't do anything the
+  user couldn't (see [agents.md](agents.md#safety)).
+
+The reasons behind the conversion itself (`-hs 2048`, always verify, the
+temporary file) are in [how-it-works.md](how-it-works.md#why-it-works-this-way).
 
 ## Testing
 

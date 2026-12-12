@@ -1,19 +1,19 @@
 # Development
 
 How to work on Easy CHD: setting up, running, testing and the project's
-rules. The requirements and build commands are in the README,
-[Build from source](../README.md#build-from-source); how the code is
+rules. The requirements and build commands are in
+[building.md](building.md); how the code is
 organized is in [architecture.md](architecture.md).
 
 ## Setting up
 
 1. Install Flutter (stable) and the desktop build tools, as in
-   [Requirements](../README.md#requirements).
+   [Requirements](building.md#requirements).
 2. Install chdman 0.255 or newer (`sudo apt install mame-tools` on Ubuntu
    24.04+ and Debian 13+). Older versions cannot convert `.iso` files.
 3. `flutter pub get`.
 4. Create `test-games/` with at least one real game (see
-   [add a test game](../README.md#first-time-only-add-a-test-game)). It is
+   [add a test game](building.md#add-a-test-game)). It is
    git-ignored: game images are never committed.
 
 ## Running
@@ -96,8 +96,18 @@ Tips:
   touch and bury the real change in the diff.
 - **Small commits, one per feature or fix**, each one passing
   `flutter analyze` and `flutter test`, with its tests and its part of the
-  README in the same commit.
+  docs in the same commit.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+1. Run `flutter analyze` and `flutter test`.
+2. Convert the games in your `test-games/` folder with the app.
+3. Test with real folder names containing spaces, accents and apostrophes
+   (for example `Onimusha 2 - Samurai's Destiny`), since those are common
+   in game libraries.
 
 ## Releasing
 
-See [Releasing](../README.md#releasing) in the README.
+See [releasing.md](releasing.md).
